@@ -18,10 +18,10 @@ export const pagarmeConfig = {
   get platformRecipientId(): string {
     return process.env.PAGARME_PLATFORM_RECIPIENT_ID || '';
   },
-  /** Comissão da plataforma: 2% (o restante, 98%, é do lava-jato, que paga as taxas e responde pelo risco) */
+  /** Comissão da plataforma: 5% (o restante, 95%, é do lava-jato, que paga as taxas e responde pelo risco) */
   get platformFeePercent(): number {
-    const value = Number(process.env.PAGARME_PLATFORM_FEE_PERCENT ?? 2);
-    return Number.isInteger(value) && value >= 0 && value <= 100 ? value : 2;
+    const value = Number(process.env.PAGARME_PLATFORM_FEE_PERCENT ?? 5);
+    return Number.isInteger(value) && value >= 0 && value <= 100 ? value : 5;
   },
   get sourceTag(): string {
     return process.env.PAGARME_SOURCE_TAG || 'studio85';

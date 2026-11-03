@@ -259,8 +259,10 @@ export default function AdminPagamentosPage() {
             <div className="card space-y-3 p-5">
               <h2 className="text-lg font-bold text-ink">Verificação de identidade</h2>
               <p className="text-sm text-ink">
-                Faça a verificação de identidade (selfie + documento) para liberar seus recebimentos.
+                Falta a verificação de identidade (documento com foto e selfie) para liberar os recebimentos. O Pagar.me também
+                manda esse pedido por e-mail para <strong>{r.email}</strong>: confira a caixa de entrada e o spam.
               </p>
+              <p className="text-xs text-ink-muted">A situação é conferida sozinha no Pagar.me a cada 10 minutos.</p>
               {r.kyc ? (
                 <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
                   {r.kyc.qrCode && (
@@ -295,6 +297,7 @@ export default function AdminPagamentosPage() {
             <RecipientForm
               key={r?.pagarmeRecipientId ?? 'novo'}
               recipient={r}
+              platformFeePercent={state.platformFeePercent}
               onSaved={(message) => {
                 setNotice(message);
                 queryClient.invalidateQueries({ queryKey: ['admin', 'payments', 'recipient'] });

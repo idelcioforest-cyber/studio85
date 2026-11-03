@@ -255,10 +255,10 @@ O pagamento online é **opcional**: o cliente paga agora pelo app (Pix ou cartã
 
 | Recebedor | Parte | Taxas, arredondamento, estorno e chargeback |
 |---|---|---|
-| Lava-jato | 98% | pagas por ele (`liable`, `charge_processing_fee`, `charge_remainder_fee`) |
-| Plataforma | 2% (`PAGARME_PLATFORM_FEE_PERCENT`; o admin pode mudar por recebedor) | nenhuma |
+| Lava-jato | 95% | pagas por ele (`liable`, `charge_processing_fee`, `charge_remainder_fee`) |
+| Plataforma | 5% (`PAGARME_PLATFORM_FEE_PERCENT`, só no servidor: o lava-jato não muda) | nenhuma |
 
-O checkout só aparece com as chaves configuradas e o recebedor do lava-jato **Liberado** no Pagar.me. Isso exige cadastro e verificação de identidade em Financeiro → Pagamentos online → Recebedor.
+O checkout só aparece com as chaves configuradas e o recebedor do lava-jato **Liberado** no Pagar.me. Isso exige cadastro e verificação de identidade em Caixa → Pagamentos online → Recebedor. Depois do cadastro, o Pagar.me manda ao e-mail do recebedor o pedido de documento com foto e selfie; o link pelo painel só existe quando o Pagar.me está pedindo documentos (antes disso ele responde 404 e o painel orienta pelo e-mail). Sem webhook cadastrado, a situação do recebedor é conferida sozinha na API (em análise a cada 10 min, liberado a cada 6 h). No envio, o nome do titular da conta vai com até 29 caracteres e o código do banco com 3 dígitos, como o Pagar.me exige.
 
 Com `PAGARME_FALLBACK_TO_PLATFORM=true` (modo temporário), o checkout abre mesmo sem o recebedor do lava-jato: o valor cai inteiro na conta da plataforma, sem divisão. Quando o recebedor for liberado, a divisão volta sozinha.
 
@@ -313,7 +313,7 @@ Na Hostinger elas ficam no painel do app e só valem depois do próximo build.
 **Assinaturas:** só existem no painel (Configurações → Assinaturas → Liberadas; o site não divulga).
 
 - O dono monta cada plano do zero: até 4 serviços do catálogo, lavagens por mês e preço mensal por porte.
-- Ele ativa o plano para um veículo do cliente e manda o link privado, que vale 7 dias. O cliente cadastra o cartão e o Pagar.me cobra todo mês, com a taxa do cartão por conta do cliente e a mesma divisão 98/2.
+- Ele ativa o plano para um veículo do cliente e manda o link privado, que vale 7 dias. O cliente cadastra o cartão e o Pagar.me cobra todo mês, com a taxa do cartão por conta do cliente e a mesma divisão 95/5.
 - Cada mensalidade paga vira um pagamento no Caixa e na Receita (linha "Assinaturas").
 - Dentro do período pago, os serviços do plano saem do total ao agendar (app, balcão ou painel) até acabar a cota do mês. Cancelar a lavagem devolve a vaga.
 - As regras ficam congeladas na ativação: mudar o plano depois não altera quem já assina.

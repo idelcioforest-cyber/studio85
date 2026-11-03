@@ -49,13 +49,18 @@ export const PaymentRecipientSchema = z
     ...AddressSchema,
     partner: RecipientPartnerSchema.optional(),
     bankHolderName: z.string().trim().min(3, 'Informe o titular').max(120),
-    bankCode: z.string().regex(/^\d{3}$/, 'Código do banco com 3 dígitos (ex.: 260)'),
+    // Aceita 77 ou 0260: o Pagar.me quer sempre 3 dígitos (077, 260)
+    bankCode: z
+      .string()
+      .transform(digits)
+      .refine((v) => v.length >= 1 && v.length <= 4, 'Informe o código do banco (ex.: 260)')
+      .transform((v) => String(Number(v)).padStart(3, '0'))
+      .refine((v) => v.length === 3, 'Código do banco com 3 dígitos (ex.: 260)'),
     branchNumber: z.string().regex(/^\d{1,5}$/, 'Agência só com números'),
     branchCheckDigit: z.string().regex(/^[0-9xX]{0,2}$/, 'Dígito da agência inválido').optional(),
     accountNumber: z.string().regex(/^\d{1,13}$/, 'Conta só com números (até 13)'),
     accountCheckDigit: z.string().regex(/^[0-9xX]{1,2}$/, 'Informe o dígito da conta'),
     accountType: z.enum(['checking', 'savings'], { error: 'Escolha corrente ou poupança' }),
-    feePercent: z.number().int().min(0).max(100).optional().nullable(),
   })
   .superRefine((v, ctx) => {
     if (v.type === 'individual') {

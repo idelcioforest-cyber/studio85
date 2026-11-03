@@ -31,6 +31,12 @@ const toBrDate = (iso: string) => {
 };
 const mask = (last4: string) => `•••${last4}`;
 
+// Sem webhook cadastrado, a situação do recebedor é conferida na API: em análise a cada 10 min, liberado a cada 6 h
+const PENDING_CHECK_MS = 10 * 60 * 1000;
+const ACTIVE_CHECK_MS = 6 * 60 * 60 * 1000;
+// O Pagar.me aceita no máximo 29 caracteres no nome do titular da conta
+const HOLDER_NAME_MAX = 29;
+
 /**
  * Recebedor do lava-jato no Pagar.me: cadastro (PF/PJ + conta bancária), link de verificação
  * de identidade (KYC) e status. O checkout online só abre com o recebedor "active".
@@ -38,6 +44,7 @@ const mask = (last4: string) => `•••${last4}`;
 @Injectable()
 export class PagarmeRecipientService {
   private readonly logger = new Logger(PagarmeRecipientService.name);
+  private lastCheck = 0;
 
   constructor(
     private prisma: PrismaService,
@@ -67,8 +74,9 @@ export class PagarmeRecipientService {
     return settings?.onlinePaymentsEnabled ?? true;
   }
 
-  feePercentFor(recipient: PaymentRecipient | null): number {
-    return recipient?.feePercent ?? pagarmeConfig.platformFeePercent;
+  /** Comissão da plataforma: definida só no servidor (PAGARME_PLATFORM_FEE_PERCENT), nunca pelo lava-jato */
+  feePercentFor(_recipient: PaymentRecipient | null): number {
+    return pagarmeConfig.platformFeePercent;
   }
 
   async adminView() {
@@ -126,7 +134,6 @@ export class PagarmeRecipientService {
       accountLast4: input.accountNumber.slice(-4),
       accountCheckDigit: input.accountCheckDigit,
       accountType: input.accountType,
-      feePercent: input.feePercent ?? null,
     };
     const saved = existing
       ? await this.prisma.paymentRecipient.update({ where: { id: existing.id }, data })
@@ -146,15 +153,23 @@ export class PagarmeRecipientService {
           where: { id: saved.id },
           data: { pagarmeRecipientId: remote.id, status: remote.status, kycStatus: remote.kyc_details?.status ?? null, lastError: null },
         });
-        await this.generateKyc().catch((error) => this.logger.warn(`Link de verificação não gerado: ${(error as Error).message}`));
-        return { ...(await this.adminView()), message: 'Recebedor criado no Pagar.me. Agora faça a verificação de identidade.' };
+        const kyc = await this.generateKyc().catch((error) => {
+          this.logger.warn(`Link de verificação não gerado: ${(error as Error).message}`);
+          return null;
+        });
+        return {
+          ...(await this.adminView()),
+          message: kyc
+            ? 'Recebedor criado no Pagar.me. Agora faça a verificação de identidade pelo link abaixo.'
+            : `Recebedor criado no Pagar.me. Agora falta a verificação de identidade: o Pagar.me manda um e-mail para ${saved.email} pedindo um documento com foto e uma selfie (confira também o spam).`,
+        };
       }
 
       await this.client.updateRecipientBankAccount(saved.pagarmeRecipientId, this.bankAccountPayload(saved, input.accountNumber, input.document));
       await this.prisma.paymentRecipient.update({ where: { id: saved.id }, data: { lastError: null } });
       return {
         ...(await this.adminView()),
-        message: 'Conta bancária e comissão atualizadas. Os dados cadastrais já enviados ao Pagar.me continuam os mesmos.',
+        message: 'Conta bancária atualizada. Os dados cadastrais já enviados ao Pagar.me continuam os mesmos.',
       };
     } catch (error) {
       const message = error instanceof PagarmeError ? error.message : 'Falha ao falar com o Pagar.me.';
@@ -165,7 +180,15 @@ export class PagarmeRecipientService {
 
   async generateKyc() {
     const recipient = await this.requireRemote();
-    const link = await this.client.createKycLink(recipient.pagarmeRecipientId!);
+    const link = await this.client.createKycLink(recipient.pagarmeRecipientId!).catch((error) => {
+      // O link só existe quando o Pagar.me está pedindo documentos; antes disso ele avisa por e-mail
+      if (error instanceof PagarmeError && error.status === 404) {
+        throw new BadRequestException(
+          `O Pagar.me ainda não liberou o link. Normalmente ele manda um e-mail para ${recipient.email} pedindo um documento com foto e uma selfie (confira também o spam). Depois de enviar, clique em "Atualizar status".`,
+        );
+      }
+      throw error;
+    });
     await this.prisma.paymentRecipient.update({
       where: { id: recipient.id },
       data: {
@@ -183,7 +206,25 @@ export class PagarmeRecipientService {
     return this.adminView();
   }
 
-  /** Atualiza status a partir do recebedor reconsultado na API (botão e webhook recipient.*) */
+  /**
+   * Conferência automática (chamada a cada 2 min pela conciliação): reconsulta o recebedor no Pagar.me,
+   * em análise a cada 10 min e liberado a cada 6 h. Só leitura na API.
+   */
+  async reconcile(now = Date.now()) {
+    if (!pagarmeConfig.apiReady) return;
+    const recipient = await this.current();
+    if (!recipient?.pagarmeRecipientId) return;
+    const wait = recipient.status === 'active' ? ACTIVE_CHECK_MS : PENDING_CHECK_MS;
+    if (now - this.lastCheck < wait) return;
+    this.lastCheck = now;
+    try {
+      await this.applyRemote(await this.client.getRecipient(recipient.pagarmeRecipientId));
+    } catch (error) {
+      this.logger.warn(`Status do recebedor não conferido: ${(error as Error).message}`);
+    }
+  }
+
+  /** Atualiza status a partir do recebedor reconsultado na API (botão, conferência automática e webhook recipient.*) */
   async applyRemote(remote: PagarmeRecipient) {
     await this.prisma.paymentRecipient.updateMany({
       where: { pagarmeRecipientId: remote.id },
@@ -231,7 +272,6 @@ export class PagarmeRecipientService {
       accountMasked: mask(r.accountLast4),
       accountCheckDigit: r.accountCheckDigit,
       accountType: r.accountType,
-      feePercent: r.feePercent,
       pagarmeRecipientId: r.pagarmeRecipientId,
       status: r.status,
       statusLabel: r.status ? STATUS_LABELS[r.status] ?? r.status : 'Não enviado',
@@ -261,7 +301,7 @@ export class PagarmeRecipientService {
 
   private bankAccountPayload(r: PaymentRecipient, accountNumber: string, document: string) {
     return {
-      holder_name: r.bankHolderName,
+      holder_name: r.bankHolderName.slice(0, HOLDER_NAME_MAX).trim(),
       holder_type: r.type === 'corporation' ? 'company' : 'individual',
       holder_document: document,
       bank: r.bankCode,

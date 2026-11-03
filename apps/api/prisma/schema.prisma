@@ -733,7 +733,7 @@ model PaymentRecipient {
   kycUrl                 String?   @map("kyc_url") @db.Text
   kycQrCode              String?   @map("kyc_qr_code") @db.MediumText
   kycExpiresAt           DateTime? @map("kyc_expires_at")
-  feePercent             Int?      @map("fee_percent") // comissão da plataforma; vazio = PAGARME_PLATFORM_FEE_PERCENT
+  feePercent             Int?      @map("fee_percent") // sem uso: a comissão vem só de PAGARME_PLATFORM_FEE_PERCENT
   lastError              String?   @map("last_error") @db.Text
   createdAt              DateTime  @default(now()) @map("created_at")
   updatedAt              DateTime  @updatedAt @map("updated_at")

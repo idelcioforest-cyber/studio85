@@ -29,7 +29,6 @@ export interface RecipientView {
   accountMasked: string;
   accountCheckDigit: string;
   accountType: 'checking' | 'savings';
-  feePercent: number | null;
   pagarmeRecipientId: string | null;
 }
 
@@ -63,7 +62,6 @@ const blank = {
   accountNumber: '',
   accountCheckDigit: '',
   accountType: 'checking' as 'checking' | 'savings',
-  feePercent: '',
 };
 
 function fromView(r: RecipientView | null): typeof blank {
@@ -96,7 +94,6 @@ function fromView(r: RecipientView | null): typeof blank {
     branchCheckDigit: r.branchCheckDigit ?? '',
     accountCheckDigit: r.accountCheckDigit,
     accountType: r.accountType,
-    feePercent: r.feePercent === null ? '' : String(r.feePercent),
   };
 }
 
@@ -104,7 +101,15 @@ function fromView(r: RecipientView | null): typeof blank {
  * Cadastro do recebedor do lava-jato. CPF/CNPJ e número da conta nunca voltam do servidor:
  * para salvar de novo, é preciso digitá-los outra vez.
  */
-export function RecipientForm({ recipient, onSaved }: { recipient: RecipientView | null; onSaved: (message: string) => void }) {
+export function RecipientForm({
+  recipient,
+  platformFeePercent,
+  onSaved,
+}: {
+  recipient: RecipientView | null;
+  platformFeePercent: number;
+  onSaved: (message: string) => void;
+}) {
   const queryClient = useQueryClient();
   const [f, setF] = useState(() => fromView(recipient));
   const set = (patch: Partial<typeof blank>) => setF((prev) => ({ ...prev, ...patch }));
@@ -149,7 +154,6 @@ export function RecipientForm({ recipient, onSaved }: { recipient: RecipientView
           accountNumber: f.accountNumber,
           accountCheckDigit: f.accountCheckDigit,
           accountType: f.accountType,
-          feePercent: f.feePercent === '' ? null : Number(f.feePercent),
         },
       }),
     onSuccess: (res) => {
@@ -178,7 +182,7 @@ export function RecipientForm({ recipient, onSaved }: { recipient: RecipientView
     >
       {registered && (
         <p className="rounded-xl border border-info/30 bg-info/10 p-3 text-sm text-info">
-          O recebedor já está no Pagar.me: daqui só mudam a conta bancária e a comissão. Por segurança, digite de novo o CPF/CNPJ
+          O recebedor já está no Pagar.me: daqui só muda a conta bancária. Por segurança, digite de novo o CPF/CNPJ
           ({recipient!.documentMasked}) e o número da conta ({recipient!.accountMasked}) para salvar.
         </p>
       )}
@@ -252,7 +256,7 @@ export function RecipientForm({ recipient, onSaved }: { recipient: RecipientView
         <p className="text-xs text-ink-muted">Precisa estar no mesmo CPF/CNPJ informado acima. Transferência automática todo dia.</p>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div className="col-span-2">{input('rc-holder', 'Titular', 'bankHolderName')}</div>
-          {input('rc-bank', 'Banco (3 dígitos)', 'bankCode', { inputMode: 'numeric', maxLength: 3, placeholder: 'ex.: 260' })}
+          {input('rc-bank', 'Código do banco', 'bankCode', { inputMode: 'numeric', maxLength: 4, placeholder: 'ex.: 260' })}
           <Field id="rc-account-type" label="Tipo" error={err('accountType')}>
             <select id="rc-account-type" value={f.accountType} onChange={(e) => set({ accountType: e.target.value as 'checking' | 'savings' })} className="field">
               <option value="checking">Corrente</option>
@@ -266,15 +270,16 @@ export function RecipientForm({ recipient, onSaved }: { recipient: RecipientView
         </div>
       </fieldset>
 
-      <fieldset className="space-y-3">
-        <legend className="text-base font-bold text-ink">Comissão da plataforma</legend>
-        <div className="max-w-xs">
-          {input('rc-fee', 'Percentual (vazio = padrão do servidor)', 'feePercent', { type: 'number', min: 0, max: 100 })}
-        </div>
-        <p className="text-xs text-ink-muted">
-          O lava-jato paga as taxas do Pix e do cartão, os centavos de arredondamento e responde por estornos e chargebacks.
+      <section className="space-y-1 rounded-xl border border-line bg-subtle p-4" aria-labelledby="rc-split">
+        <h3 id="rc-split" className="text-base font-bold text-ink">Divisão de cada pagamento online</h3>
+        <p className="text-sm text-ink">
+          {100 - platformFeePercent}% para o lava-jato e {platformFeePercent}% de comissão da plataforma, separados na hora pelo Pagar.me.
         </p>
-      </fieldset>
+        <p className="text-xs text-ink-muted">
+          O lava-jato paga as taxas do Pix e do cartão (a do cartão é repassada ao cliente), os centavos de arredondamento e
+          responde por estornos e chargebacks. O Pagar.me deposita a parte do lava-jato na conta acima.
+        </p>
+      </section>
 
       {save.error && !(save.error instanceof ApiError && save.error.fieldErrors.length > 0) && (
         <p className="rounded-xl border border-danger/30 bg-danger/10 p-3 text-sm text-danger" role="alert">

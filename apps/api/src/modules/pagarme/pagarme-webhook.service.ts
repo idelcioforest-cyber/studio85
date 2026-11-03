@@ -51,6 +51,7 @@ export class PagarmeWebhookService implements OnModuleInit, OnModuleDestroy {
     this.reconciler = setInterval(() => {
       this.payments.reconcilePending().catch(() => undefined);
       this.subscriptions.reconcile().catch(() => undefined);
+      this.recipients.reconcile().catch(() => undefined);
     }, RECONCILE_EVERY_MS);
     this.reconciler.unref();
   }
