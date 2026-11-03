@@ -147,7 +147,7 @@ export class PagarmeWebhookService implements OnModuleInit, OnModuleDestroy {
       const chargeId = data.charge?.id;
       if (!chargeId) return;
       const charge = await this.payments.applyCharge(await this.client.getCharge(chargeId));
-      if (charge) this.logger.warn(`Chargeback no pagamento ${charge.id}: o lava-jato é o responsável (liable).`);
+      if (charge) this.logger.warn(`Chargeback no pagamento ${charge.id}: a estética automotiva é a responsável (liable).`);
       return;
     }
     if (type.startsWith('recipient.')) {

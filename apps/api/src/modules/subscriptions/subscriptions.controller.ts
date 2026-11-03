@@ -22,7 +22,7 @@ import { SubscriptionsService } from './subscriptions.service';
 
 const TOKEN_REGEX = /^[A-Za-z0-9_-]{20,64}$/;
 const checkToken = (token: string) => {
-  if (!TOKEN_REGEX.test(token)) throw new NotFoundException('Link inválido. Peça um novo ao lava-jato.');
+  if (!TOKEN_REGEX.test(token)) throw new NotFoundException('Link inválido. Peça um novo à estética automotiva.');
   return token;
 };
 

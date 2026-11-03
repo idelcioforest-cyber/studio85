@@ -74,7 +74,7 @@ export class PagarmeController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.MANAGER)
   @Get('admin/payments/recipient')
-  @ApiOperation({ summary: 'Recebedor do lava-jato e situação do Pagar.me' })
+  @ApiOperation({ summary: 'Recebedor da estética automotiva e situação do Pagar.me' })
   recipient() {
     return this.recipients.adminView();
   }
@@ -110,7 +110,7 @@ export class PagarmeController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.MANAGER)
   @Get('admin/payments/summary')
-  @ApiOperation({ summary: 'Resumo do período: vendido, lava-jato, comissão, pendentes, estornos e chargebacks' })
+  @ApiOperation({ summary: 'Resumo do período: vendido, estética automotiva, comissão, pendentes, estornos e chargebacks' })
   summary(@Query(new ZodValidationPipe(PaymentsSummaryQuerySchema)) query: PaymentsSummaryQueryInput) {
     return this.payments.summary(query.from, query.to);
   }

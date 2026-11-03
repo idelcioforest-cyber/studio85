@@ -111,14 +111,14 @@ export default function SubscriptionSetupPage() {
               <p className="font-semibold text-ink">Assinatura ativa</p>
               <p className="text-sm text-ink-muted">
                 {data.periodEnd ? `Pago até ${formatDateShort(data.periodEnd)}. ` : ''}A mensalidade é cobrada todo mês
-                {data.card ? ` no cartão final ${data.card.last4}` : ''}. Para cancelar, fale com o lava-jato.
+                {data.card ? ` no cartão final ${data.card.last4}` : ''}. Para cancelar, fale com a estética automotiva.
               </p>
             </section>
           )}
 
           {data.status === 'PAST_DUE' && (
             <p className="rounded-xl border border-warning/30 bg-warning/10 p-3 text-sm text-warning" role="status">
-              A última mensalidade não passou no cartão. O Pagar.me tenta de novo nos próximos dias; se preferir, fale com o lava-jato.
+              A última mensalidade não passou no cartão. O Pagar.me tenta de novo nos próximos dias; se preferir, fale com a estética automotiva.
             </p>
           )}
 
@@ -136,7 +136,7 @@ export default function SubscriptionSetupPage() {
                 Cartão para a mensalidade
               </h2>
               {!data.publicKey ? (
-                <p className="text-sm text-ink-muted">O pagamento online está indisponível no momento. Tente mais tarde ou fale com o lava-jato.</p>
+                <p className="text-sm text-ink-muted">O pagamento online está indisponível no momento. Tente mais tarde ou fale com a estética automotiva.</p>
               ) : (
                 <form
                   onSubmit={(e) => {

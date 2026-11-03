@@ -7,14 +7,14 @@ export interface SplitRule {
 
 /**
  * Regras de split, sempre em percentual somando 100:
- * o lava-jato paga todas as taxas, os centavos de arredondamento e responde por chargeback e estorno;
+ * a estética automotiva paga todas as taxas, os centavos de arredondamento e responde por chargeback e estorno;
  * a plataforma fica só com a comissão limpa.
  */
 export function buildSplit(washerRecipientId: string, platformRecipientId: string, platformFeePercent: number): SplitRule[] {
   if (!Number.isInteger(platformFeePercent) || platformFeePercent < 0 || platformFeePercent > 100) {
     throw new Error(`Comissão da plataforma inválida: ${platformFeePercent}. Use um inteiro de 0 a 100.`);
   }
-  if (!washerRecipientId) throw new Error('Recebedor do lava-jato não cadastrado.');
+  if (!washerRecipientId) throw new Error('Recebedor da estética automotiva não cadastrado.');
 
   const washer: SplitRule = {
     type: 'percentage',
@@ -42,7 +42,7 @@ export function customerFeeKept(p: { amountCents: number; refundedCents: number;
   return Math.round((p.customerFeeCents * (p.amountCents - p.refundedCents)) / p.amountCents);
 }
 
-/** Parte da plataforma em centavos (o arredondamento fica com o lava-jato) */
+/** Parte da plataforma em centavos (o arredondamento fica com a estética automotiva) */
 export function platformShareCents(amountCents: number, platformFeePercent: number): number {
   return Math.floor((amountCents * platformFeePercent) / 100);
 }

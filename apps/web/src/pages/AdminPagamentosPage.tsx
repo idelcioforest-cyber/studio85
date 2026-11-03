@@ -1,29 +1,11 @@
 import { useState } from 'react';
 import { FinanceNav } from '../components/FinanceNav';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { RefreshCw, RotateCcw, ShieldCheck, AlertTriangle, ExternalLink } from 'lucide-react';
+import { RefreshCw, RotateCcw } from 'lucide-react';
 import { Modal } from '../components/Modal';
-import { RecipientForm, RecipientView } from '../components/RecipientForm';
+import { Alert, RecipientBanner, useRecipientState } from '../components/RecipientSettings';
 import { api } from '../lib/api';
 import { centsToInput, formatDateTime, formatPlate, formatPrice, parsePriceInput, todayISO } from '../lib/format';
-
-interface RecipientState {
-  configured: boolean;
-  ownerEnabled: boolean;
-  apiReady: boolean;
-  fallbackToPlatform: boolean;
-  missing: string[];
-  platformFeePercent: number;
-  recipient:
-    | (RecipientView & {
-        status: string | null;
-        statusLabel: string;
-        kyc: { url: string; qrCode: string | null; expiresAt: string } | null;
-        kycExpired: boolean;
-        lastError: string | null;
-      })
-    | null;
-}
 
 interface Summary {
   soldCents: number;
@@ -78,20 +60,57 @@ const statusText: Record<string, { label: string; tone: string }> = {
 
 const firstOfMonth = () => `${todayISO().slice(0, 8)}01`;
 
+// Avisos do Pagar.me em português simples (o código técnico fica só para o suporte)
+const EVENT_LABELS: Record<string, string> = {
+  'order.created': 'Pedido de pagamento criado',
+  'order.paid': 'Pedido pago',
+  'order.payment_failed': 'Pagamento do pedido recusado',
+  'order.canceled': 'Pedido cancelado',
+  'order.closed': 'Pedido encerrado',
+  'order.updated': 'Pedido atualizado',
+  'charge.created': 'Cobrança criada',
+  'charge.pending': 'Aguardando o cliente pagar',
+  'charge.processing': 'Pagamento em análise',
+  'charge.paid': 'Pagamento confirmado',
+  'charge.payment_failed': 'Pagamento recusado',
+  'charge.refunded': 'Pagamento devolvido ao cliente',
+  'charge.partial_canceled': 'Parte do pagamento devolvida',
+  'charge.canceled': 'Cobrança cancelada',
+  'charge.overpaid': 'Cliente pagou a mais',
+  'charge.underpaid': 'Cliente pagou a menos',
+  'charge.chargedback': 'Contestação do cliente no cartão (chargeback)',
+  'charge.antifraud_approved': 'Antifraude aprovou o pagamento',
+  'charge.antifraud_reproved': 'Antifraude recusou o pagamento',
+  'charge.antifraud_manual': 'Pagamento em análise manual do antifraude',
+  'charge.antifraud_pending': 'Antifraude analisando o pagamento',
+  'charge.updated': 'Cobrança atualizada',
+  'chargeback.created': 'Contestação do cliente no cartão (chargeback)',
+  'chargeback.updated': 'Contestação atualizada',
+  'subscription.created': 'Assinatura criada',
+  'subscription.updated': 'Assinatura atualizada',
+  'subscription.canceled': 'Assinatura cancelada',
+  'invoice.created': 'Mensalidade gerada',
+  'invoice.paid': 'Mensalidade paga',
+  'invoice.payment_failed': 'Mensalidade recusada no cartão',
+  'invoice.canceled': 'Mensalidade cancelada',
+  'invoice.updated': 'Mensalidade atualizada',
+  'recipient.created': 'Recebedor cadastrado',
+  'recipient.updated': 'Recebedor atualizado',
+  'recipient.status_changed': 'Situação do recebedor mudou',
+};
+const eventLabel = (type: string) => EVENT_LABELS[type] ?? `Aviso do Pagar.me (${type})`;
+
 export default function AdminPagamentosPage() {
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<'summary' | 'payments' | 'recipient' | 'events'>('summary');
+  const [tab, setTab] = useState<'summary' | 'payments' | 'events'>('summary');
   const [from, setFrom] = useState(firstOfMonth());
   const [to, setTo] = useState(todayISO());
   const [notice, setNotice] = useState<string | null>(null);
   const [refunding, setRefunding] = useState<OnlinePaymentRow | null>(null);
 
+  // O cadastro de quem recebe fica em Configurações; aqui só o aviso da situação
+  const { query: recipientQuery, refresh } = useRecipientState();
   // Pagamentos confirmados pelo webhook aparecem sozinhos enquanto a tela está aberta
-  const recipientQuery = useQuery({
-    queryKey: ['admin', 'payments', 'recipient'],
-    queryFn: () => api<RecipientState>('/admin/payments/recipient'),
-    refetchInterval: 60_000,
-  });
   const summary = useQuery({
     queryKey: ['admin', 'payments', 'summary', from, to],
     queryFn: () => api<Summary>(`/admin/payments/summary?from=${from}&to=${to}`),
@@ -110,21 +129,11 @@ export default function AdminPagamentosPage() {
     refetchInterval: 20_000,
   });
 
-  const refresh = useMutation({
-    mutationFn: () => api<RecipientState>('/admin/payments/recipient/refresh', { method: 'POST' }),
-    onSuccess: (data) => queryClient.setQueryData(['admin', 'payments', 'recipient'], data),
-  });
-  const kyc = useMutation({
-    mutationFn: () => api<RecipientState>('/admin/payments/recipient/kyc-link', { method: 'POST' }),
-    onSuccess: (data) => queryClient.setQueryData(['admin', 'payments', 'recipient'], data),
-  });
   const reprocess = useMutation({
     mutationFn: (id: string) => api(`/admin/payments/webhook-events/${id}/reprocess`, { method: 'POST' }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin', 'payments'] }),
   });
 
-  const state = recipientQuery.data;
-  const r = state?.recipient ?? null;
 
   return (
     <div className="animate-fadeIn mx-auto max-w-5xl space-y-6">
@@ -133,11 +142,11 @@ export default function AdminPagamentosPage() {
         <div>
           <p className="eyebrow">Financeiro</p>
           <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">Pagamentos online</h1>
-          <p className="mt-1 text-sm text-ink-muted">Pix e cartão pelo app, via Pagar.me, com a parte do lava-jato separada automaticamente.</p>
+          <p className="mt-1 text-sm text-ink-muted">Pix e cartão pelo app, via Pagar.me, com a parte da estética automotiva separada automaticamente.</p>
         </div>
       </header>
 
-      <RecipientBanner state={state} loading={recipientQuery.isLoading} onRefresh={() => refresh.mutate()} refreshing={refresh.isPending} />
+      <RecipientBanner state={recipientQuery.data} onRefresh={() => refresh.mutate()} refreshing={refresh.isPending} />
       {refresh.error && <Alert tone="danger">{refresh.error.message}</Alert>}
       {notice && <Alert tone="success">{notice}</Alert>}
 
@@ -146,8 +155,7 @@ export default function AdminPagamentosPage() {
           [
             ['summary', 'Resumo'],
             ['payments', 'Pagamentos'],
-            ['recipient', 'Recebedor'],
-            ['events', 'Eventos'],
+            ['events', 'Avisos do Pagar.me'],
           ] as const
         ).map(([key, label]) => (
           <button
@@ -184,7 +192,7 @@ export default function AdminPagamentosPage() {
             ['Vendido online', formatPrice(summary.data.soldCents)],
             ['Estornado', formatPrice(summary.data.refundedCents)],
             ['Líquido', formatPrice(summary.data.netCents)],
-            ['Lava-jato', formatPrice(summary.data.washerCents)],
+            ['Estética automotiva', formatPrice(summary.data.washerCents)],
             [`Comissão da plataforma`, formatPrice(summary.data.platformCents)],
             ['Taxas pagas pelos clientes', formatPrice(summary.data.customerFeesCents)],
             ['Aguardando pagamento', `${summary.data.pending.count} · ${formatPrice(summary.data.pending.cents)}`],
@@ -230,7 +238,7 @@ export default function AdminPagamentosPage() {
                     )}
                     {['PAID', 'PARTIALLY_REFUNDED', 'REFUNDED', 'DISPUTED'].includes(p.status) && (
                       <p className="text-xs text-ink-muted">
-                        Lava-jato {formatPrice(p.washerCents)} · comissão {formatPrice(p.platformCents)} ({p.platformFeePercent}%)
+                        Estética automotiva {formatPrice(p.washerCents)} · comissão {formatPrice(p.platformCents)} ({p.platformFeePercent}%)
                         {p.customerFeeCents > 0 && ` · taxa paga pelo cliente ${formatPrice(p.customerFeeCents)}`}
                         {p.installments > 1 && ` · ${p.installments}x`}
                         {p.refundedCents > 0 && ` · estornado ${formatPrice(p.refundedCents)}`}
@@ -253,78 +261,33 @@ export default function AdminPagamentosPage() {
           </ul>
         ))}
 
-      {tab === 'recipient' && state && (
-        <section className="space-y-6">
-          {r?.pagarmeRecipientId && r.status !== 'active' && (
-            <div className="card space-y-3 p-5">
-              <h2 className="text-lg font-bold text-ink">Verificação de identidade</h2>
-              <p className="text-sm text-ink">
-                Falta a verificação de identidade (documento com foto e selfie) para liberar os recebimentos. O Pagar.me também
-                manda esse pedido por e-mail para <strong>{r.email}</strong>: confira a caixa de entrada e o spam.
-              </p>
-              <p className="text-xs text-ink-muted">A situação é conferida sozinha no Pagar.me a cada 10 minutos.</p>
-              {r.kyc ? (
-                <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
-                  {r.kyc.qrCode && (
-                    <img
-                      src={r.kyc.qrCode.startsWith('data:') ? r.kyc.qrCode : `data:image/png;base64,${r.kyc.qrCode}`}
-                      alt="QR code da verificação de identidade"
-                      width={160}
-                      height={160}
-                      className="rounded-xl bg-white p-2"
-                    />
-                  )}
-                  <div className="space-y-2">
-                    <a href={r.kyc.url} target="_blank" rel="noopener noreferrer" className="btn-primary">
-                      <ExternalLink className="h-4 w-4" aria-hidden="true" />
-                      Abrir verificação
-                    </a>
-                    <p className="text-xs text-ink-muted">Válido até {formatDateTime(r.kyc.expiresAt).date} às {formatDateTime(r.kyc.expiresAt).time}.</p>
-                  </div>
-                </div>
-              ) : (
-                <p className="text-sm text-ink-muted">{r.kycExpired ? 'O link expirou.' : 'Ainda não há link de verificação.'}</p>
-              )}
-              <button type="button" onClick={() => kyc.mutate()} disabled={kyc.isPending} className="btn-secondary">
-                <RefreshCw className="h-4 w-4" aria-hidden="true" />
-                {kyc.isPending ? 'Gerando…' : 'Gerar novo link'}
-              </button>
-              {kyc.error && <Alert tone="danger">{kyc.error.message}</Alert>}
-            </div>
-          )}
-          {r?.lastError && <Alert tone="danger">Último erro do Pagar.me: {r.lastError}</Alert>}
-          <div className="card p-5 sm:p-6">
-            <RecipientForm
-              key={r?.pagarmeRecipientId ?? 'novo'}
-              recipient={r}
-              platformFeePercent={state.platformFeePercent}
-              onSaved={(message) => {
-                setNotice(message);
-                queryClient.invalidateQueries({ queryKey: ['admin', 'payments', 'recipient'] });
-              }}
-            />
-          </div>
-        </section>
-      )}
-
       {tab === 'events' &&
         (events.isLoading ? (
           <p className="py-10 text-center text-sm text-ink-muted">Carregando…</p>
         ) : !events.data?.length ? (
-          <p className="card p-10 text-center text-sm text-ink-muted">Nenhum evento do Pagar.me ainda.</p>
+          <p className="card p-10 text-center text-sm text-ink-muted">Nenhum aviso do Pagar.me ainda.</p>
         ) : (
+          <div className="space-y-3">
+          <p className="text-sm text-ink-muted">
+            A cada mudança num pagamento, o Pagar.me avisa o sistema, que registra sozinho no Caixa. Se algo não apareceu certo, use
+            "Conferir de novo".
+          </p>
           <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
             {events.data.map((e) => {
               const when = formatDateTime(e.createdAt);
               return (
                 <li key={e.id} className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold text-ink">
-                      {e.type} <span className="font-mono text-xs text-ink-muted">{e.resourceId}</span>
-                    </p>
+                    <p className="text-sm font-semibold text-ink">{eventLabel(e.type)}</p>
                     <p className="text-xs text-ink-muted">
-                      {when.date} · {when.time} · {e.processedAt ? 'processado' : e.error ? `falhou (${e.attempts} tentativa(s))` : 'na fila'}
+                      {when.date} · {when.time} ·{' '}
+                      {e.processedAt
+                        ? 'registrado no sistema'
+                        : e.error
+                          ? `não registrado (${e.attempts} tentativa${e.attempts === 1 ? '' : 's'})`
+                          : 'aguardando registro'}
                     </p>
+                    {e.resourceId && <p className="font-mono text-[11px] text-ink-muted">Código no Pagar.me: {e.resourceId}</p>}
                     {e.error && <p className="break-words text-xs text-danger">{e.error}</p>}
                   </div>
                   <button
@@ -334,66 +297,16 @@ export default function AdminPagamentosPage() {
                     className="btn-secondary self-start px-3 py-2 sm:self-auto"
                   >
                     <RefreshCw className="h-4 w-4" aria-hidden="true" />
-                    Reprocessar
+                    Conferir de novo
                   </button>
                 </li>
               );
             })}
           </ul>
+          </div>
         ))}
 
       <RefundModal payment={refunding} onClose={() => setRefunding(null)} onDone={(m) => setNotice(m)} />
-    </div>
-  );
-}
-
-const MISSING_LABELS: Record<string, string> = {
-  PAGARME_SECRET_KEY: 'a chave secreta do Pagar.me',
-  PAGARME_PUBLIC_KEY: 'a chave pública do Pagar.me',
-  PAGARME_PLATFORM_RECIPIENT_ID: 'o recebedor da plataforma',
-};
-
-function RecipientBanner({ state, loading, onRefresh, refreshing }: { state?: RecipientState; loading: boolean; onRefresh: () => void; refreshing: boolean }) {
-  if (loading || !state) return null;
-  const r = state.recipient;
-  let tone: 'success' | 'warning' = 'warning';
-  let text: string;
-  const missing = state.missing.map((name) => MISSING_LABELS[name] ?? name).join(', ');
-  if (!state.ownerEnabled) {
-    text = 'Pagamento no app desligado em Configurações: os clientes pagam só no local. Pagamentos já feitos e reembolsos continuam funcionando.';
-  } else if (!state.apiReady) {
-    text = `Pagamento online desligado: falta configurar no servidor ${missing}.`;
-  } else if (state.fallbackToPlatform && state.configured && r?.status !== 'active') {
-    text =
-      'Modo temporário: os clientes já podem pagar pelo app, mas o valor cai inteiro na conta da plataforma. Cadastre o recebedor do lava-jato (aba Recebedor) para ativar a divisão.';
-  } else if (!r?.pagarmeRecipientId) {
-    text = 'Cadastre o recebedor do lava-jato (aba Recebedor) para liberar o pagamento online.';
-  } else if (r.status !== 'active') {
-    text = `Recebedor ${r.statusLabel.toLowerCase()}: o pagamento online só abre quando ficar "Liberado". Faça a verificação de identidade na aba Recebedor.`;
-  } else if (!state.configured) {
-    text = `Recebedor liberado, mas o pagamento online segue desligado: falta configurar no servidor ${missing}.`;
-  } else {
-    tone = 'success';
-    text = `Recebedor liberado: os clientes já podem pagar pelo app. Comissão da plataforma: ${state.platformFeePercent}%.`;
-  }
-  const Icon = tone === 'success' ? ShieldCheck : AlertTriangle;
-  return (
-    <div
-      className={`flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between ${
-        tone === 'success' ? 'border-success/30 bg-success/10' : 'border-warning/30 bg-warning/10'
-      }`}
-      role="status"
-    >
-      <p className={`flex items-start gap-2 text-sm font-semibold ${tone === 'success' ? 'text-success' : 'text-warning'}`}>
-        <Icon className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" />
-        <span>{text}</span>
-      </p>
-      {state.apiReady && r?.pagarmeRecipientId && (
-        <button type="button" onClick={onRefresh} disabled={refreshing} className="btn-secondary flex-shrink-0 px-3 py-2">
-          <RefreshCw className="h-4 w-4" aria-hidden="true" />
-          {refreshing ? 'Consultando…' : 'Atualizar status'}
-        </button>
-      )}
     </div>
   );
 }
@@ -465,16 +378,5 @@ function RefundModal({ payment, onClose, onDone }: { payment: OnlinePaymentRow |
         </div>
       </form>
     </Modal>
-  );
-}
-
-function Alert({ tone, children }: { tone: 'danger' | 'success'; children: React.ReactNode }) {
-  return (
-    <p
-      className={`rounded-xl border p-3 text-sm ${tone === 'danger' ? 'border-danger/30 bg-danger/10 text-danger' : 'border-success/30 bg-success/10 text-success'}`}
-      role={tone === 'danger' ? 'alert' : 'status'}
-    >
-      {children}
-    </p>
   );
 }

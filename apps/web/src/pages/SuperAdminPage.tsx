@@ -39,7 +39,7 @@ const shortDay = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 const axisCount = (v: number) => (Number.isInteger(v) ? n(v) : '');
 
 /**
- * Área do dono da plataforma: como o app está sendo usado. Os números da equipe do lava-jato não entram.
+ * Área do dono da plataforma: como o app está sendo usado. Os números da equipe da estética automotiva não entram.
  */
 export default function SuperAdminPage() {
   const [days, setDays] = useState<number>(30);
@@ -133,7 +133,7 @@ export default function SuperAdminPage() {
               </dl>
             </section>
 
-            <ChartCard title="Do site até o agendamento" subtitle="Pessoas em cada etapa no período (a equipe do lava-jato não conta)">
+            <ChartCard title="Do site até o agendamento" subtitle="Pessoas em cada etapa no período (a equipe da estética automotiva não conta)">
               <RankedBars
                 color="var(--viz-1)"
                 format={n}

@@ -25,7 +25,7 @@ interface Totals {
 }
 
 /**
- * Receita do lava-jato: tudo o que entrou (na loja e online pelo Pagar.me), já descontados os estornos,
+ * Receita da estética automotiva: tudo o que entrou (na loja e online pelo Pagar.me), já descontados os estornos,
  * com a comissão da plataforma separada. Mesmo modelo do financeiro do AuroraPrompts.
  */
 @Injectable()
@@ -64,7 +64,7 @@ export class RevenueService {
         { label: 'Faturamento bruto', cents: totals.grossCents, type: 'total' },
         { label: 'Estornos', cents: -totals.refundsCents, type: 'out' },
         { label: 'Comissão da plataforma (só pagamentos online)', cents: -totals.commissionCents, type: 'out' },
-        { label: 'Receita do lava-jato', cents: totals.washerCents, type: 'result' },
+        { label: 'Receita da estética automotiva', cents: totals.washerCents, type: 'result' },
       ],
       series: { granularity, points: this.series(payments, start, end, granularity, timeZone) },
       byMethod: METHODS.map((method) => ({

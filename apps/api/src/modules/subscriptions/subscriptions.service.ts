@@ -353,10 +353,10 @@ export class SubscriptionsService {
 
   private async findByToken(token: string) {
     const sub = await this.prisma.customerSubscription.findUnique({ where: { setupTokenHash: sha256(token) } });
-    if (!sub) throw new NotFoundException('Link inválido. Peça um novo ao lava-jato.');
+    if (!sub) throw new NotFoundException('Link inválido. Peça um novo à estética automotiva.');
     if (sub.status === 'CANCELED') throw new GoneException('Esta assinatura foi cancelada.');
     if (sub.status === 'PENDING_CARD' && (sub.setupTokenExpiresAt?.getTime() ?? 0) < Date.now()) {
-      throw new GoneException('Este link expirou. Peça um novo ao lava-jato.');
+      throw new GoneException('Este link expirou. Peça um novo à estética automotiva.');
     }
     return sub;
   }

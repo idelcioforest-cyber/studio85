@@ -46,12 +46,12 @@ export class PagarmeSubscriptionsService {
   /** Cria a recorrência com o cartão do cliente (token do navegador) e já confere a 1ª cobrança */
   async start(sub: CustomerSubscription, vehicleLabel: string, customer: SubscriptionCustomer, cardToken: string) {
     if (!(await this.recipients.isActive())) {
-      throw new ServiceUnavailableException('O pagamento online está indisponível no momento. Fale com o lava-jato.');
+      throw new ServiceUnavailableException('O pagamento online está indisponível no momento. Fale com a estética automotiva.');
     }
     if (sub.pagarmeSubscriptionId) throw new ConflictException('O cartão já foi enviado. Aguarde a confirmação do pagamento.');
 
     const washer = await this.recipients.activeWasher();
-    // Modo temporário sem recebedor do lava-jato: tudo na conta da plataforma, sem divisão
+    // Modo temporário sem recebedor da estética automotiva: tudo na conta da plataforma, sem divisão
     const feePercent = washer ? this.recipients.feePercentFor(washer) : 100;
     const rules = washer ? buildSplit(washer.pagarmeRecipientId!, pagarmeConfig.platformRecipientId, feePercent) : null;
     // Na recorrência o Pagar.me só aceita divisão entre 2 recebedores ou mais

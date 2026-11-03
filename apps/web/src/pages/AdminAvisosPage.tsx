@@ -288,7 +288,7 @@ function CampaignModal({
             className="field"
           />
           <p id="campaign-body-hint" className="mt-1 text-xs text-ink-muted">
-            {'{primeiro_nome}'} vira o primeiro nome do cliente, {'{nome}'} o nome completo e {'{empresa}'} o nome do lava-jato. {body.length}/1000
+            {'{primeiro_nome}'} vira o primeiro nome do cliente, {'{nome}'} o nome completo e {'{empresa}'} o nome da estética automotiva. {body.length}/1000
           </p>
         </div>
         {body.trim() && (

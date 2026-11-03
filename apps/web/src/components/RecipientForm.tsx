@@ -98,7 +98,7 @@ function fromView(r: RecipientView | null): typeof blank {
 }
 
 /**
- * Cadastro do recebedor do lava-jato. CPF/CNPJ e número da conta nunca voltam do servidor:
+ * Cadastro do recebedor da estética automotiva. CPF/CNPJ e número da conta nunca voltam do servidor:
  * para salvar de novo, é preciso digitá-los outra vez.
  */
 export function RecipientForm({
@@ -273,11 +273,11 @@ export function RecipientForm({
       <section className="space-y-1 rounded-xl border border-line bg-subtle p-4" aria-labelledby="rc-split">
         <h3 id="rc-split" className="text-base font-bold text-ink">Divisão de cada pagamento online</h3>
         <p className="text-sm text-ink">
-          {100 - platformFeePercent}% para o lava-jato e {platformFeePercent}% de comissão da plataforma, separados na hora pelo Pagar.me.
+          {100 - platformFeePercent}% para a estética automotiva e {platformFeePercent}% de comissão da plataforma, separados na hora pelo Pagar.me.
         </p>
         <p className="text-xs text-ink-muted">
-          O lava-jato paga as taxas do Pix e do cartão (a do cartão é repassada ao cliente), os centavos de arredondamento e
-          responde por estornos e chargebacks. O Pagar.me deposita a parte do lava-jato na conta acima.
+          A estética automotiva paga as taxas do Pix e do cartão (a do cartão é repassada ao cliente), os centavos de arredondamento e
+          responde por estornos e chargebacks. O Pagar.me deposita a parte da estética automotiva na conta acima.
         </p>
       </section>
 

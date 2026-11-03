@@ -81,7 +81,7 @@ function RouteMeta() {
 export default function App() {
   const { user, isLoggedIn, isAdmin, isSuperAdmin, logout, openAuthModal } = useAuth();
 
-  // Medição anônima: conta a visita (a equipe do lava-jato não conta). Espera o login carregar.
+  // Medição anônima: conta a visita (a equipe da estética automotiva não conta). Espera o login carregar.
   useEffect(() => {
     if (isAdmin) return;
     const timer = setTimeout(() => track('visit'), 1500);

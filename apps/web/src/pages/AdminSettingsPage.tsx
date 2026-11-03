@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Info, Save } from 'lucide-react';
 import { api } from '../lib/api';
 import { WhatsAppSettings } from '../components/WhatsAppSettings';
+import { RecipientSettings } from '../components/RecipientSettings';
 
 interface AdminSettings {
   companyName: string;
@@ -175,6 +176,9 @@ export default function AdminSettingsPage() {
                   Ligado, o cliente pode pagar o agendamento pelo app com Pix ou cartão. Desligado, o app não oferece pagamento
                   online e tudo é pago no local, na retirada. Pagamentos já feitos e reembolsos continuam funcionando.
                 </p>
+                <a href="#recebedor" className="mt-2 inline-block text-sm font-semibold text-ink underline underline-offset-2">
+                  Cadastro de quem recebe os pagamentos (mais abaixo)
+                </a>
               </div>
               <label className="flex flex-shrink-0 items-center gap-2 text-sm font-semibold text-ink">
                 <input
@@ -251,6 +255,8 @@ export default function AdminSettingsPage() {
           </div>
         </form>
       )}
+
+      <RecipientSettings />
 
       <WhatsAppSettings />
     </div>

@@ -186,7 +186,7 @@ export default function AdminReceitaPage() {
               ['Ticket médio', formatPrice(t.avgTicketCents), null],
               ['Recebido na loja', formatPrice(t.storeCents), null],
               ['Recebido online', formatPrice(t.onlineCents), 'Pix e cartão pelo app'],
-              ['Receita do lava-jato', formatPrice(t.washerCents), 'depois da comissão'],
+              ['Receita da estética automotiva', formatPrice(t.washerCents), 'depois da comissão'],
               ['Comissão da plataforma', formatPrice(t.commissionCents), 'só pagamentos online'],
               ['Estornos', formatPrice(t.refundsCents), null],
               ['Descontos dados', formatPrice(t.discountCents), 'no caixa'],
@@ -223,7 +223,7 @@ export default function AdminReceitaPage() {
               ))}
             </dl>
             <p className="border-t border-line px-4 py-3 text-xs text-ink-muted">
-              As taxas do Pix e do cartão são cobradas pelo Pagar.me direto na parte do lava-jato, antes do repasse diário.
+              As taxas do Pix e do cartão são cobradas pelo Pagar.me direto na parte da estética automotiva, antes do repasse diário.
             </p>
           </section>
 
@@ -251,11 +251,11 @@ export default function AdminReceitaPage() {
                 ariaLabel={`Atendimentos pagos: ${t.paidCount} no período`}
               />
             </ChartCard>
-            <ChartCard title="Últimos 12 meses" subtitle="Receita do lava-jato e comissão da plataforma (o mês atual ainda está em andamento)">
+            <ChartCard title="Últimos 12 meses" subtitle="Receita da estética automotiva e comissão da plataforma (o mês atual ainda está em andamento)">
               <ColumnChart
                 points={data.monthly.map((m) => ({ label: monthLabel(m.month), title: `${monthLabel(m.month)}${m.partial ? ' (em andamento)' : ''}`, values: [m.washerCents, m.commissionCents] }))}
                 series={[
-                  { name: 'Lava-jato', color: 'var(--viz-1)' },
+                  { name: 'Estética automotiva', color: 'var(--viz-1)' },
                   { name: 'Comissão da plataforma', color: 'var(--viz-2)' },
                 ]}
                 format={formatPrice}
@@ -340,7 +340,7 @@ export default function AdminReceitaPage() {
                   <tr className="border-b border-line text-left text-xs text-ink-muted">
                     <th className="py-2 pr-3 font-semibold">Mês</th>
                     <th className="py-2 pr-3 text-right font-semibold">Líquido</th>
-                    <th className="py-2 pr-3 text-right font-semibold">Lava-jato</th>
+                    <th className="py-2 pr-3 text-right font-semibold">Estética automotiva</th>
                     <th className="py-2 pr-3 text-right font-semibold">Comissão</th>
                     <th className="py-2 text-right font-semibold">Crescimento</th>
                   </tr>
