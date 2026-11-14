@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, ChevronLeft, ChevronRight, Clock, MessageCircle, Plus } from 'lucide-react';
-import { VehicleSizeCategory, arrivalNotice } from '@autowash/shared';
+import { VehicleSizeCategory, arrivalNotice, type PickupPreference } from '@autowash/shared';
 import { useAuth } from '../context/AuthContext';
 import { SizeSelector } from '../components/SizeSelector';
 import { VehicleForm } from '../components/VehicleForm';
@@ -60,6 +60,39 @@ function isDayOpen(hours: OpeningHours, iso: string): boolean {
   }
   return true;
 }
+
+/** Períodos abertos de uma data: o dia especial vale no lugar da grade semanal */
+function periodsFor(hours: OpeningHours, iso: string): { start: string; end: string }[] {
+  const info = hours.specialDays?.find((d) => d.date === iso) ?? hours.days.find((d) => d.dayOfWeek === dayOfWeekISO(iso));
+  return info?.isOpen ? info.periods : [];
+}
+
+const toMinutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+const toTime = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+
+/** Horários para buscar o carro: de meia em meia hora, depois de pronto e com a estética aberta (o fechamento vale) */
+function pickupTimes(periods: { start: string; end: string }[], readyAt: number): string[] {
+  const times = new Set<number>();
+  for (const p of periods) {
+    const start = toMinutes(p.start);
+    const end = toMinutes(p.end);
+    if (end < readyAt) continue;
+    for (let t = Math.ceil(Math.max(start, readyAt) / 30) * 30; t <= end; t += 30) times.add(t);
+    times.add(end);
+  }
+  return [...times].sort((a, b) => a - b).map(toTime);
+}
+
+const pickupSummary = (preference: PickupPreference | null, time: string | null) =>
+  preference === 'WAIT'
+    ? 'Espero no local'
+    : preference === 'LATER'
+      ? time
+        ? `Busco às ${time}`
+        : 'Busco mais tarde'
+      : preference === 'END_OF_DAY'
+        ? 'Busco no fim do dia'
+        : '—';
 
 function isSize(value: string | null | undefined): value is VehicleSizeCategory {
   return Boolean(value) && (Object.values(VehicleSizeCategory) as string[]).includes(value as string);
@@ -120,6 +153,9 @@ export default function AgendaPage() {
   const [notes, setNotes] = useState('');
   const [telebusca, setTelebusca] = useState(false);
   const [addressId, setAddressId] = useState('');
+  // Retirada: espera no local, busca num horário ou no fim do dia (na Telebusca a equipe devolve o carro)
+  const [pickup, setPickup] = useState<PickupPreference | null>(null);
+  const [pickupTime, setPickupTime] = useState('');
   const [confirmed, setConfirmed] = useState<Appointment | null>(null);
   const [payingNow, setPayingNow] = useState(false);
   const { data: onlineConfig } = useOnlinePayment();
@@ -212,6 +248,18 @@ export default function AgendaPage() {
   const selectedTime = time ?? (availability?.freeTime && /^\d{2}:\d{2}$/.test(customTime) ? customTime : null);
   const telebuscaFee = telebusca ? settings?.telebuscaFeeCents ?? 0 : 0;
 
+  const dayPeriods = hours && date ? periodsFor(hours, date) : [];
+  const closingTime = dayPeriods[dayPeriods.length - 1]?.end ?? null;
+  const readyAt = selectedTime ? toMinutes(selectedTime) + servicesDuration : null;
+  const pickupOptions = readyAt === null ? [] : pickupTimes(dayPeriods, readyAt);
+  const pickupOptionsKey = pickupOptions.join(',');
+  // Trocou o horário ou o serviço e a hora de buscar deixou de servir: escolhe de novo
+  useEffect(() => {
+    if (pickupTime && !pickupOptionsKey.split(',').includes(pickupTime)) setPickupTime('');
+  }, [pickupOptionsKey, pickupTime]);
+  const needsPickup = !telebusca;
+  const pickupMissing = needsPickup && (!pickup || (pickup === 'LATER' && !pickupTime));
+
   // Medição anônima do funil: abriu o agendamento e escolheu serviço e horário (a equipe não conta)
   const slotTracked = useRef(false);
   useEffect(() => {
@@ -248,6 +296,7 @@ export default function AgendaPage() {
     !date && 'dia',
     !selectedTime && 'horário',
     telebusca && !addressId && 'endereço de coleta',
+    pickupMissing && 'como vai retirar o carro',
   ].filter(Boolean) as string[];
 
   const book = useMutation({
@@ -262,6 +311,8 @@ export default function AgendaPage() {
           notes: notes.trim() || null,
           telebusca,
           pickupAddressId: telebusca ? addressId : null,
+          pickup: needsPickup ? pickup : null,
+          pickupTime: needsPickup && pickup === 'LATER' ? pickupTime : null,
         },
       }),
     onSuccess: (data) => {
@@ -304,6 +355,12 @@ export default function AgendaPage() {
           <SummaryRow label="Veículo" value={`${confirmed.vehicleLabel} · ${formatPlate(confirmed.vehiclePlate)}`} />
           <SummaryRow label="Data" value={when.date} />
           <SummaryRow label="Horário" value={when.time} />
+          {confirmed.pickup && (
+            <SummaryRow
+              label="Retirada"
+              value={pickupSummary(confirmed.pickup.preference, confirmed.pickup.at ? formatDateTime(confirmed.pickup.at).time : null)}
+            />
+          )}
           {confirmed.subscriptionCoveredCents > 0 && (
             <SummaryRow label="Pela assinatura" value={`- ${formatPrice(confirmed.subscriptionCoveredCents)}`} />
           )}
@@ -332,6 +389,8 @@ export default function AgendaPage() {
               setConfirmed(null);
               setTime(null);
               setNotes('');
+              setPickup(null);
+              setPickupTime('');
             }}
             className="btn-secondary"
           >
@@ -515,6 +574,17 @@ export default function AgendaPage() {
                 setTime(null);
               }}
             />
+            {selectedTime && needsPickup && (
+              <PickupPicker
+                value={pickup}
+                onChange={setPickup}
+                time={pickupTime}
+                onTime={setPickupTime}
+                options={pickupOptions}
+                durationMinutes={servicesDuration}
+                closingTime={closingTime}
+              />
+            )}
           </Step>
 
           {isLoggedIn && (
@@ -590,6 +660,7 @@ export default function AgendaPage() {
             />
             <SummaryRow label="Data" value={date ? formatDateLong(date) : '—'} />
             <SummaryRow label="Horário" value={selectedTime ?? '—'} />
+            {needsPickup && selectedTime && <SummaryRow label="Retirada" value={pickupSummary(pickup, pickupTime || null)} />}
             {selected.length > 0 && (
               <SummaryRow label="Duração" value={`cerca de ${formatDuration(servicesDuration)}`} />
             )}
@@ -701,6 +772,7 @@ function OptionCard({
   title,
   subtitle,
   aside,
+  disabled = false,
 }: {
   type?: 'radio' | 'checkbox';
   name: string;
@@ -709,14 +781,19 @@ function OptionCard({
   title: string;
   subtitle?: string;
   aside?: string;
+  disabled?: boolean;
 }) {
   return (
     <label
-      className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl border p-3.5 transition focus-within:ring-2 focus-within:ring-accent ${
-        checked ? 'border-accent bg-accent/10' : 'border-line-strong hover:border-accent'
+      className={`flex items-center justify-between gap-3 rounded-xl border p-3.5 transition focus-within:ring-2 focus-within:ring-accent ${
+        disabled
+          ? 'cursor-not-allowed border-line bg-subtle opacity-60'
+          : checked
+            ? 'cursor-pointer border-accent bg-accent/10'
+            : 'cursor-pointer border-line-strong hover:border-accent'
       }`}
     >
-      <input type={type} name={name} checked={checked} onChange={onChange} className="sr-only" />
+      <input type={type} name={name} checked={checked} onChange={onChange} disabled={disabled} className="sr-only" />
       <span>
         <span className="block text-sm font-semibold text-ink">{title}</span>
         {subtitle && <span className="block text-xs text-ink-muted">{subtitle}</span>}
@@ -920,6 +997,74 @@ function MonthCalendar({
         Dias apagados estão fechados ou fora do prazo de agendamento ({hours.bookingWindowDays} dias).
       </p>
     </div>
+  );
+}
+
+/**
+ * Depois do serviço: o cliente espera ou deixa o carro e busca depois. Quem busca mais tarde
+ * deixa a equipe livre para reorganizar o horário (decisão do dono, no Pátio).
+ */
+function PickupPicker({
+  value,
+  onChange,
+  time,
+  onTime,
+  options,
+  durationMinutes,
+  closingTime,
+}: {
+  value: PickupPreference | null;
+  onChange: (value: PickupPreference) => void;
+  time: string;
+  onTime: (time: string) => void;
+  options: string[];
+  durationMinutes: number;
+  closingTime: string | null;
+}) {
+  return (
+    <fieldset className="mt-5 border-t border-line pt-4">
+      <legend className="float-left w-full font-semibold text-ink">E depois do serviço?</legend>
+      <p className="clear-left mb-3 pt-0.5 text-sm text-ink-muted">Conte se vai esperar o carro ficar pronto ou se vai deixar e buscar depois.</p>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <OptionCard
+          name="pickup"
+          checked={value === 'WAIT'}
+          onChange={() => onChange('WAIT')}
+          title="Vou esperar"
+          subtitle={durationMinutes > 0 ? `Fica pronto em cerca de ${formatDuration(durationMinutes)}` : 'Fico no local até ficar pronto'}
+        />
+        <OptionCard
+          name="pickup"
+          checked={value === 'LATER'}
+          onChange={() => onChange('LATER')}
+          title="Busco mais tarde"
+          subtitle="Escolho a hora de buscar"
+          disabled={options.length === 0}
+        />
+        <OptionCard
+          name="pickup"
+          checked={value === 'END_OF_DAY'}
+          onChange={() => onChange('END_OF_DAY')}
+          title="Busco no fim do dia"
+          subtitle={closingTime ? `Até as ${closingTime}` : 'Até o fechamento'}
+        />
+      </div>
+      {value === 'LATER' && options.length > 0 && (
+        <div className="mt-3 max-w-[240px]">
+          <label htmlFor="pickup-time" className="label">
+            Que horas você busca o carro?
+          </label>
+          <select id="pickup-time" value={time} onChange={(e) => onTime(e.target.value)} className="field font-mono">
+            <option value="">Escolha o horário</option>
+            {options.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+    </fieldset>
   );
 }
 

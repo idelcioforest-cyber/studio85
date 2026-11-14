@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, ChevronRight, Phone, CalendarPlus, Camera, KeyRound, MessageCircle } from 'lucide-react';
+import { Plus, ChevronRight, Phone, CalendarPlus, Camera, KeyRound, MessageCircle, Clock } from 'lucide-react';
+import { pickupShortLabel } from '@autowash/shared';
 import { PaymentModal } from '../components/PaymentModal';
 import { WalkInModal } from '../components/WalkInModal';
 import { PhotosModal } from '../components/PhotosModal';
 import { GrantAccessModal } from '../components/GrantAccessModal';
 import { CancelAppointmentModal } from '../components/CancelAppointmentModal';
+import { ReleaseSlotModal } from '../components/ReleaseSlotModal';
 import { api } from '../lib/api';
 import {
   addDaysISO,
@@ -45,6 +47,7 @@ export default function AdminPatioPage() {
   const [photosFor, setPhotosFor] = useState<Appointment | null>(null);
   const [accessFor, setAccessFor] = useState<Appointment | null>(null);
   const [cancelling, setCancelling] = useState<Appointment | null>(null);
+  const [releasing, setReleasing] = useState<Appointment | null>(null);
   const [isBookingOpen, setIsBookingOpen] = useState(false);
   const [notifyResult, setNotifyResult] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -131,6 +134,21 @@ export default function AdminPatioPage() {
             {a.subscriptionCoveredCents > 0 && <span className="text-success"> · Assinatura</span>}
             {a.isTelebusca && <span className="text-info"> · Telebusca</span>}
           </p>
+          {(a.pickup || a.workWindow) && (
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+              {a.pickup && (
+                <span className="inline-flex items-center gap-1 font-semibold text-ink">
+                  <Clock className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
+                  {pickupShortLabel(a.pickup.preference, a.pickup.at ? formatDateTime(a.pickup.at).time : null)}
+                </span>
+              )}
+              {a.workWindow && (
+                <span className="font-semibold text-info">
+                  Horário liberado: pronto às {formatDateTime(a.workWindow.endsAt).time} (lavagem das {formatDateTime(a.workWindow.startsAt).time})
+                </span>
+              )}
+            </p>
+          )}
           <p className="text-sm text-ink-muted">
             <span className="font-medium text-ink">{a.customerName}</span>
             {a.customerPhone && (
@@ -155,6 +173,12 @@ export default function AdminPatioPage() {
               <button type="button" onClick={() => setPhotosFor(a)} className="btn-secondary px-2.5 py-1.5 text-xs">
                 <Camera className="h-3.5 w-3.5" aria-hidden="true" />
                 Fotos{a.photos.length > 0 ? ` (${a.photos.length})` : ''}
+              </button>
+            )}
+            {['CONFIRMED', 'CHECK_IN'].includes(a.status) && (a.workWindow || a.pickup?.preference !== 'WAIT') && (
+              <button type="button" onClick={() => setReleasing(a)} className="btn-secondary px-2.5 py-1.5 text-xs">
+                <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                {a.workWindow ? 'Mudar horário de pronto' : 'Liberar horário'}
               </button>
             )}
             {a.customer && a.customer.appAccess !== 'ACTIVE' && (
@@ -372,6 +396,11 @@ export default function AdminPatioPage() {
       <PhotosModal appointment={photosFor} onClose={() => setPhotosFor(null)} />
       <GrantAccessModal appointment={accessFor} onClose={() => setAccessFor(null)} />
       <CancelAppointmentModal appointment={cancelling} onClose={() => setCancelling(null)} />
+      <ReleaseSlotModal
+        appointment={releasing}
+        onClose={() => setReleasing(null)}
+        onSaved={(text) => setNotifyResult({ ok: true, text })}
+      />
       <WalkInModal
         mode="booking"
         open={isBookingOpen}

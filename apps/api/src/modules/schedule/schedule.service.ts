@@ -10,6 +10,7 @@ import {
   timeToMinutes,
   minutesToTime,
   addDays,
+  toZonedTimeString,
 } from '../../common/utils/timezone.util';
 
 type Db = PrismaService | Prisma.TransactionClient;
@@ -27,6 +28,25 @@ export const BOOKING_WINDOW_DAYS = 60;
 
 // Agendamentos nestes status não ocupam vaga na agenda
 export const NON_BLOCKING_STATUSES: AppointmentStatus[] = ['CANCELLED', 'NO_SHOW'];
+
+/**
+ * Agendamentos que ocupam vaga em [start, end). Com o horário liberado pelo dono, vale o período
+ * da lavagem (work*); sem isso, o horário marcado.
+ */
+export function occupyingWhere(start: Date, end: Date): Prisma.AppointmentWhereInput {
+  return {
+    status: { notIn: NON_BLOCKING_STATUSES },
+    OR: [
+      { workStartsAt: null, startsAt: { lt: end }, endsAt: { gt: start } },
+      { workStartsAt: { lt: end }, workEndsAt: { gt: start } },
+    ],
+  };
+}
+
+/** Período em que o carro ocupa a vaga */
+function occupiedRange(a: { startsAt: Date; endsAt: Date; workStartsAt: Date | null; workEndsAt: Date | null }) {
+  return a.workStartsAt && a.workEndsAt ? { from: a.workStartsAt, to: a.workEndsAt } : { from: a.startsAt, to: a.endsAt };
+}
 
 const DAY_LABELS = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
 // Dias especiais podem ser marcados com até um ano de antecedência (ex.: feriados)
@@ -311,14 +331,12 @@ export class ScheduleService {
 
     const dayStart = zonedTimeToUtc(date, '00:00', timeZone);
     const dayEnd = zonedTimeToUtc(addDays(date, 1), '00:00', timeZone);
-    const booked = await this.prisma.appointment.findMany({
-      where: {
-        status: { notIn: NON_BLOCKING_STATUSES },
-        startsAt: { lt: dayEnd },
-        endsAt: { gt: dayStart },
-      },
-      select: { startsAt: true, endsAt: true },
-    });
+    const booked = (
+      await this.prisma.appointment.findMany({
+        where: occupyingWhere(dayStart, dayEnd),
+        select: { startsAt: true, endsAt: true, workStartsAt: true, workEndsAt: true },
+      })
+    ).map(occupiedRange);
 
     const now = Date.now();
     const step = day.intervalMinutes || FREE_TIME_STEP_MINUTES;
@@ -338,7 +356,7 @@ export class ScheduleService {
         if (startsAt.getTime() <= now) continue;
 
         const endsAt = new Date(startsAt.getTime() + durationMinutes * 60000);
-        const used = booked.filter((b) => b.startsAt < endsAt && b.endsAt > startsAt).length;
+        const used = booked.filter((b) => b.from < endsAt && b.to > startsAt).length;
         const remaining = shift.capacity - used;
 
         let status: StaffSlotStatus = 'AVAILABLE';
@@ -401,13 +419,7 @@ export class ScheduleService {
       throw new BadRequestException('Este horário já passou. Escolha outro.');
     }
 
-    const used = await tx.appointment.count({
-      where: {
-        status: { notIn: NON_BLOCKING_STATUSES },
-        startsAt: { lt: endsAt },
-        endsAt: { gt: startsAt },
-      },
-    });
+    const used = await tx.appointment.count({ where: occupyingWhere(startsAt, endsAt) });
     const limit = shift.capacity + (options.staff ? shift.tolerance : 0);
     if (used >= limit) {
       throw new ConflictException(
@@ -417,7 +429,54 @@ export class ScheduleService {
       );
     }
 
-    return { startsAt, endsAt };
+    // Períodos abertos do dia: a retirada escolhida pelo cliente precisa cair dentro de um deles
+    return { startsAt, endsAt, timeZone, openPeriods: day.shifts.map((s) => ({ start: s.start, end: s.end })) };
+  }
+
+  /**
+   * Horário liberado pelo dono: a lavagem passa a terminar em `finishTime`, no mesmo dia.
+   * O cliente continua chegando no horário marcado; só muda o período em que o carro ocupa a vaga.
+   * Com o término original, o carro volta ao horário marcado.
+   */
+  async moveWork(tx: Prisma.TransactionClient, appointment: { id: string; startsAt: Date; endsAt: Date }, finishTime: string) {
+    const timeZone = await this.getTimezone(tx);
+    const date = toZonedDateString(appointment.startsAt, timeZone);
+    await tx.$queryRaw`SELECT id FROM business_schedules WHERE day_of_week = ${dayOfWeekOf(date)} FOR UPDATE`;
+
+    const durationMinutes = Math.round((appointment.endsAt.getTime() - appointment.startsAt.getTime()) / 60000);
+    const workEndsAt = zonedTimeToUtc(date, finishTime, timeZone);
+    const readyAt = toZonedTimeString(appointment.endsAt, timeZone);
+    if (workEndsAt < appointment.endsAt) {
+      throw new BadRequestException(
+        `O carro chega às ${toZonedTimeString(appointment.startsAt, timeZone)} e o serviço leva cerca de ${durationMinutes} min: ele só fica pronto a partir das ${readyAt}.`,
+      );
+    }
+    const restore = workEndsAt.getTime() === appointment.endsAt.getTime();
+    const workStartsAt = new Date(workEndsAt.getTime() - durationMinutes * 60000);
+    const startText = toZonedTimeString(workStartsAt, timeZone);
+
+    const end = timeToMinutes(finishTime);
+    const start = end - durationMinutes;
+    const day = await this.loadOpenDay(tx, date);
+    const shift = day?.shifts.find((s) => start >= s.start && end <= s.end);
+    if (!shift && !restore) {
+      throw new BadRequestException(
+        `Das ${startText} às ${finishTime} a estética não fica aberta o tempo todo. Escolha outro horário para o carro ficar pronto.`,
+      );
+    }
+    if (shift) {
+      const used = await tx.appointment.count({
+        where: { AND: [occupyingWhere(workStartsAt, workEndsAt), { id: { not: appointment.id } }] },
+      });
+      if (used >= shift.capacity + shift.tolerance) {
+        throw new ConflictException(
+          restore
+            ? `O horário marcado (${startText} às ${finishTime}) já foi ocupado por outro carro. Escolha outro horário para este ficar pronto.`
+            : `Das ${startText} às ${finishTime} já está lotado, inclusive na tolerância. Escolha outro horário para o carro ficar pronto.`,
+        );
+      }
+    }
+    return restore ? { workStartsAt: null, workEndsAt: null } : { workStartsAt, workEndsAt };
   }
 
   private assertWithinBookingWindow(date: string, timeZone: string) {

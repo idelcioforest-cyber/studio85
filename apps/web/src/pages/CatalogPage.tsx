@@ -3,8 +3,9 @@ import { Link } from 'react-router-dom';
 import { CalendarDays, Clock, MessageCircle, ArrowRight, MapPin, Droplets, ShieldCheck, Gauge } from 'lucide-react';
 import { VehicleSizeCategory } from '@autowash/shared';
 import { SizeSelector } from '../components/SizeSelector';
+import { LocationSection } from '../components/LocationSection';
 import { useCatalog } from '../lib/queries';
-import { formatPrice, formatDuration, sizeLabels, whatsappLink, SHOP_ADDRESS, SHOP_MAPS_URL } from '../lib/format';
+import { formatPrice, formatDuration, sizeLabels, whatsappLink, SHOP_ADDRESS } from '../lib/format';
 
 const differentials = [
   {
@@ -61,12 +62,7 @@ export default function CatalogPage() {
               Agendar pelo WhatsApp
             </a>
           </div>
-          <a
-            href={SHOP_MAPS_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-start gap-1.5 text-sm text-ink-muted hover:text-ink"
-          >
+          <a href="#localizacao" className="inline-flex items-start gap-1.5 text-sm text-ink-muted hover:text-ink">
             <MapPin className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" />
             <span>
               {SHOP_ADDRESS} <span className="font-semibold text-accent-text underline">Ver no mapa</span>
@@ -162,6 +158,8 @@ export default function CatalogPage() {
         </ol>
         <p className="text-sm text-ink-muted">O pagamento é feito no local, na retirada do veículo.</p>
       </section>
+
+      <LocationSection />
     </div>
   );
 }

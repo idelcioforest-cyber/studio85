@@ -24,6 +24,8 @@ import {
   WalkInAppointmentSchema,
   WalkInAppointmentInput,
   UpdateAppointmentStatusSchema,
+  ReleaseSlotSchema,
+  ReleaseSlotInput,
   UpdateAppointmentStatusInput,
   AdminAppointmentsQuerySchema,
   AdminAppointmentsQueryInput,
@@ -94,6 +96,16 @@ export class AppointmentsController {
     @Body(new ZodValidationPipe(UpdateAppointmentStatusSchema)) body: UpdateAppointmentStatusInput,
   ) {
     return this.appointmentsService.adminUpdateStatus(id, body);
+  }
+
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.ATTENDANT)
+  @Patch('admin/appointments/:id/finish-time')
+  @ApiOperation({ summary: 'Liberar o horário: o carro fica pronto mais tarde e a vaga marcada fica livre' })
+  async adminReleaseSlot(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(ReleaseSlotSchema)) body: ReleaseSlotInput,
+  ) {
+    return this.appointmentsService.adminReleaseSlot(id, body);
   }
 
   @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.ATTENDANT)

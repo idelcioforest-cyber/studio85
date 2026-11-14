@@ -24,6 +24,32 @@ export function arrivalNotice(time: string | null, isTelebusca = false): string 
   return `Chegue até as ${arrival}, com pelo menos ${ARRIVAL_ADVANCE_MINUTES} minutos de antecedência do horário marcado.`;
 }
 
+// Retirada do carro: o cliente espera no local, busca num horário escolhido ou no fim do dia
+export const PICKUP_PREFERENCES = ['WAIT', 'LATER', 'END_OF_DAY'] as const;
+export type PickupPreference = (typeof PICKUP_PREFERENCES)[number];
+
+/** Retirada em frase para o cliente (agendamento, e-mail e WhatsApp). Vazio quando não foi informada. */
+export function pickupNotice(preference: PickupPreference | null | undefined, pickupTime?: string | null): string {
+  if (preference === 'WAIT') return 'Você vai esperar no local enquanto o carro fica pronto.';
+  if (preference === 'LATER' && pickupTime) return `Você vai buscar o carro às ${pickupTime}.`;
+  if (preference === 'END_OF_DAY') return 'Você vai buscar o carro no fim do dia.';
+  return '';
+}
+
+/** Retirada em poucas palavras para a equipe (Pátio e Agenda) */
+export function pickupShortLabel(preference: PickupPreference | null | undefined, pickupTime?: string | null): string {
+  if (preference === 'WAIT') return 'Espera no local';
+  if (preference === 'LATER' && pickupTime) return `Busca às ${pickupTime}`;
+  if (preference === 'END_OF_DAY') return 'Busca no fim do dia';
+  return '';
+}
+
+const PickupFields = {
+  pickup: z.enum(PICKUP_PREFERENCES, { error: 'Escolha como vai retirar o carro' }).optional().nullable(),
+  // Só para "busco mais tarde": horário em que o cliente volta (HH:MM, mesmo dia)
+  pickupTime: z.string().regex(TIME_REGEX, 'Horário de retirada deve estar no formato HH:MM').optional().nullable(),
+};
+
 const ServiceIdsSchema = z
   .array(z.string().uuid('Serviço inválido'))
   .min(1, 'Selecione ao menos um serviço')
@@ -58,6 +84,7 @@ export const CreateAppointmentSchema = z.object({
   notes: z.string().trim().max(500, 'Observações muito longas').optional().nullable(),
   telebusca: z.boolean().default(false),
   pickupAddressId: z.string().uuid('Endereço inválido').optional().nullable(),
+  ...PickupFields,
 });
 
 export type CreateAppointmentInput = z.infer<typeof CreateAppointmentSchema>;
@@ -130,6 +157,7 @@ export const AdminCreateAppointmentSchema = z
     plate: OptionalPlateSchema,
     vehicleLabel: z.string().trim().max(80).toUpperCase().optional().nullable(),
     vehicleSize: z.nativeEnum(VehicleSizeCategory).optional().nullable(),
+    ...PickupFields,
   })
   .refine((d) => d.userId || d.vehicleId || (d.customerName && d.customerName.length >= 2), {
     message: 'Escolha um cliente na busca ou informe o nome do cliente novo',
@@ -141,6 +169,16 @@ export const AdminCreateAppointmentSchema = z
   });
 
 export type AdminCreateAppointmentInput = z.infer<typeof AdminCreateAppointmentSchema>;
+
+/**
+ * Horário liberado pelo dono: novo horário em que o carro fica pronto (mesmo dia).
+ * O horário de término original devolve o carro ao horário marcado.
+ */
+export const ReleaseSlotSchema = z.object({
+  finishTime: z.string().regex(TIME_REGEX, 'Informe o horário em que o carro fica pronto (HH:MM)'),
+});
+
+export type ReleaseSlotInput = z.infer<typeof ReleaseSlotSchema>;
 
 /**
  * Liberação de acesso ao app para cliente cadastrado pela equipe

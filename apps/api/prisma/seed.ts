@@ -345,7 +345,7 @@ Quando houver pagamento online:
       title: 'Agendamento confirmado',
       body: [
         'Olá, {primeiro_nome}! Seu horário no {empresa} está confirmado para {data} às {hora}.',
-        '{aviso_chegada}',
+        '{aviso_chegada} {retirada}',
         '',
         'Serviços: {servicos}',
         'Veículo: {veiculo} ({placa})',

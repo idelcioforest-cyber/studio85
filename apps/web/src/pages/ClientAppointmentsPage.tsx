@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarDays, MessageCircle, Check } from 'lucide-react';
 import { api } from '../lib/api';
 import { PayOnlineModal, useOnlinePayment } from '../components/PayOnlineModal';
-import { arrivalNotice } from '@autowash/shared';
+import { arrivalNotice, pickupNotice } from '@autowash/shared';
 import { formatDateTime, formatPlate, formatPrice, whatsappLink, adjustmentLabel } from '../lib/format';
 import {
   ACTIVE_STATUSES,
@@ -212,6 +212,8 @@ function AppointmentCard({
           {appointment.status === 'CONFIRMED' && (
             <p className="mt-4 rounded-xl border border-warning/30 bg-warning/10 p-3 text-sm font-semibold text-warning">
               Horário reservado. {arrivalNotice(when.time, appointment.isTelebusca)}
+              {appointment.pickup &&
+                ` ${pickupNotice(appointment.pickup.preference, appointment.pickup.at ? formatDateTime(appointment.pickup.at).time : null)}`}
             </p>
           )}
           {statusMessage[appointment.status] && (

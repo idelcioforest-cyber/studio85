@@ -74,6 +74,9 @@ export function WalkInModal({
   const listId = useId();
   const [date, setDate] = useState(todayISO());
   const [time, setTime] = useState('');
+  // Retirada (opcional): espera, busca num horário ou no fim do dia
+  const [pickup, setPickup] = useState<'' | 'WAIT' | 'LATER' | 'END_OF_DAY'>('');
+  const [pickupTime, setPickupTime] = useState('');
   const [vehicleSize, setVehicleSize] = useState<VehicleSizeCategory>(VehicleSizeCategory.MEDIUM);
   // Um ou mais serviços no mesmo atendimento (ocupa a vaga de 1 carro)
   const [serviceIds, setServiceIds] = useState<string[]>([]);
@@ -117,6 +120,8 @@ export function WalkInModal({
     setForm(emptyForm);
     setServiceIds([]);
     setTime('');
+    setPickup('');
+    setPickupTime('');
     setVehicleSize(VehicleSizeCategory.MEDIUM);
     setLink(null);
     setActiveField(null);
@@ -284,7 +289,14 @@ export function WalkInModal({
       return isBooking
         ? api('/admin/appointments', {
             method: 'POST',
-            body: { ...common, date, time, customerName: link ? null : form.customerName },
+            body: {
+              ...common,
+              date,
+              time,
+              customerName: link ? null : form.customerName,
+              pickup: pickup || null,
+              pickupTime: pickup === 'LATER' ? pickupTime || null : null,
+            },
           })
         : api('/admin/appointments/walk-in', { method: 'POST', body: { ...common, customerName: form.customerName } });
     },
@@ -508,6 +520,42 @@ export function WalkInModal({
           </fieldset>
         )}
 
+        {isBooking && (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+            <div>
+              <label htmlFor="wi-pickup" className="label">
+                Retirada <span className="font-normal text-ink-muted">(opcional)</span>
+              </label>
+              <select
+                id="wi-pickup"
+                value={pickup}
+                onChange={(e) => setPickup(e.target.value as typeof pickup)}
+                className="field"
+              >
+                <option value="">Não informada</option>
+                <option value="WAIT">Espera no local</option>
+                <option value="LATER">Busca mais tarde</option>
+                <option value="END_OF_DAY">Busca no fim do dia</option>
+              </select>
+            </div>
+            {pickup === 'LATER' && (
+              <div>
+                <label htmlFor="wi-pickup-time" className="label">
+                  Busca às
+                </label>
+                <input
+                  id="wi-pickup-time"
+                  type="time"
+                  required
+                  value={pickupTime}
+                  onChange={(e) => setPickupTime(e.target.value)}
+                  className="field w-32 font-mono"
+                />
+              </div>
+            )}
+          </div>
+        )}
+
         <div>
           <label htmlFor="wi-notes" className="label">Observações <span className="font-normal text-ink-muted">(opcional)</span></label>
           <textarea id="wi-notes" rows={2} value={form.notes} onChange={set('notes')} placeholder="Ex.: arranhão na porta traseira" className="field" />
@@ -516,7 +564,7 @@ export function WalkInModal({
           <button type="button" onClick={onClose} className="btn-secondary">Cancelar</button>
           <button
             type="submit"
-            disabled={create.isPending || selectedServices.length === 0 || (isBooking && !time)}
+            disabled={create.isPending || selectedServices.length === 0 || (isBooking && (!time || (pickup === 'LATER' && !pickupTime)))}
             className="btn-primary"
           >
             {create.isPending ? 'Registrando…' : isBooking ? 'Confirmar agendamento' : 'Registrar entrada'}

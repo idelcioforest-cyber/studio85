@@ -63,3 +63,10 @@ export function addDays(date: string, days: number): string {
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
+
+/**
+ * Horário local "HH:MM" de um instante no fuso informado
+ */
+export function toZonedTimeString(instant: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(instant);
+}

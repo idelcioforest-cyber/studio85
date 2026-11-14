@@ -1,4 +1,4 @@
-import { VehicleSizeCategory } from '@autowash/shared';
+import { VehicleSizeCategory, type PickupPreference } from '@autowash/shared';
 
 export interface CatalogService {
   id: string;
@@ -66,6 +66,10 @@ export interface Appointment {
   // Valor dos serviços cobertos pela assinatura (já fora do total)
   subscriptionCoveredCents: number;
   isTelebusca: boolean;
+  // Como o cliente retira o carro (null = não informado, ex.: balcão)
+  pickup: { preference: PickupPreference; at: string | null } | null;
+  // Horário liberado pelo dono: período em que o carro é feito (só a equipe recebe)
+  workWindow: { startsAt: string; endsAt: string } | null;
   customerName: string;
   customerPhone: string | null;
   vehiclePlate: string | null;

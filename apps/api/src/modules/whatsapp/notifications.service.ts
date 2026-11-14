@@ -1,7 +1,7 @@
 import { Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { OutboundMessageStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { MessageTemplateKey, UpdateMessageTemplateInput, arrivalNotice } from '@autowash/shared';
+import { MessageTemplateKey, UpdateMessageTemplateInput, arrivalNotice, pickupNotice } from '@autowash/shared';
 import { WhatsAppBridgeService, WhatsAppSendError } from './whatsapp-bridge.service';
 import { readStoredFile } from '../../common/utils/private-storage.util';
 import { MailService } from '../mail/mail.service';
@@ -16,6 +16,7 @@ export const TEMPLATE_VARIABLES = [
   'data',
   'hora',
   'aviso_chegada',
+  'retirada',
   'total',
   'codigo',
   'endereco',
@@ -106,6 +107,13 @@ export class NotificationsService implements OnModuleInit {
       ),
       hora,
       aviso_chegada: arrivalNotice(hora, appointment.isTelebusca),
+      // Como o cliente retira o carro (vazio quando não foi informado)
+      retirada: pickupNotice(
+        appointment.pickupPreference,
+        appointment.pickupAt
+          ? new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(appointment.pickupAt)
+          : null,
+      ),
       total: new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(appointment.totalPriceCents / 100),
       codigo: appointment.readableCode,
       endereco: settings?.address || '',
@@ -217,6 +225,7 @@ export class NotificationsService implements OnModuleInit {
           date: values.data,
           time: values.hora,
           arrivalNotice: values.aviso_chegada,
+          pickupNotice: values.retirada,
           total: values.total,
           code: values.codigo,
         },

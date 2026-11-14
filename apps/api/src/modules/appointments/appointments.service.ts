@@ -12,9 +12,11 @@ import {
   PayAppointmentInput,
   AdminCreateAppointmentInput,
   UpdateAppointmentStatusInput,
+  ReleaseSlotInput,
+  PickupPreference,
   cleanPlate,
 } from '@autowash/shared';
-import { zonedTimeToUtc, toZonedDateString, addDays } from '../../common/utils/timezone.util';
+import { zonedTimeToUtc, toZonedDateString, toZonedTimeString, addDays, timeToMinutes } from '../../common/utils/timezone.util';
 import {
   MAX_RECEIPT_BYTES,
   MAX_PHOTO_BYTES,
@@ -91,6 +93,10 @@ function toDto(a: AppointmentWithServices) {
     // Valor dos serviços cobertos pela assinatura (já fora do total)
     subscriptionCoveredCents: a.subscriptionCoveredCents,
     isTelebusca: a.isTelebusca,
+    // Como o cliente retira o carro (null = não informado, ex.: balcão)
+    pickup: a.pickupPreference ? { preference: a.pickupPreference, at: a.pickupAt } : null,
+    // Horário liberado pelo dono: período em que o carro é feito (só a equipe vê)
+    workWindow: a.workStartsAt && a.workEndsAt ? { startsAt: a.workStartsAt, endsAt: a.workEndsAt } : null,
     customerName: a.customerName,
     customerPhone: a.customerPhone,
     vehiclePlate: a.vehiclePlate,
@@ -131,6 +137,33 @@ function toDto(a: AppointmentWithServices) {
     photos: a.mediaAssets.map((m) => ({ id: m.id, category: m.category })),
     createdAt: a.createdAt,
   };
+}
+
+// Antes da lavagem começar o dono ainda pode mudar o período em que o carro é feito
+const RELEASABLE_STATUSES: AppointmentStatus[] = ['CONFIRMED', 'CHECK_IN'];
+
+/**
+ * Retirada escolhida no agendamento. "Busco às HH:MM" precisa ser depois do serviço pronto
+ * e com a estética aberta (fim do período vale).
+ */
+export function resolvePickup(
+  input: { date: string; pickup?: PickupPreference | null; pickupTime?: string | null },
+  slot: { endsAt: Date; timeZone: string; openPeriods: { start: number; end: number }[] },
+): { pickupPreference: PickupPreference | null; pickupAt: Date | null } {
+  if (!input.pickup) return { pickupPreference: null, pickupAt: null };
+  if (input.pickup !== 'LATER') return { pickupPreference: input.pickup, pickupAt: null };
+  if (!input.pickupTime) throw new BadRequestException('Escolha o horário em que vai buscar o carro.');
+  const pickupAt = zonedTimeToUtc(input.date, input.pickupTime, slot.timeZone);
+  if (pickupAt < slot.endsAt) {
+    throw new BadRequestException(
+      `O carro fica pronto por volta das ${toZonedTimeString(slot.endsAt, slot.timeZone)}. Escolha um horário de retirada a partir daí.`,
+    );
+  }
+  const minutes = timeToMinutes(input.pickupTime);
+  if (!slot.openPeriods.some((p) => minutes >= p.start && minutes <= p.end)) {
+    throw new BadRequestException('Nesse horário a estética está fechada. Escolha outro horário para buscar o carro.');
+  }
+  return { pickupPreference: 'LATER', pickupAt };
 }
 
 const STAFF_ROLES = ['ADMIN', 'MANAGER', 'ATTENDANT', 'WASHER'];
@@ -188,12 +221,10 @@ export class AppointmentsService {
 
     const appointment = await this.prisma.$transaction(
       async (tx) => {
-        const { startsAt, endsAt } = await this.schedule.reserveSlot(
-          tx,
-          input.date,
-          input.time,
-          pricing.durationMinutes,
-        );
+        const slot = await this.schedule.reserveSlot(tx, input.date, input.time, pricing.durationMinutes);
+        const { startsAt, endsAt } = slot;
+        // Na Telebusca a equipe busca e devolve o carro: não há retirada para escolher
+        const pickup = resolvePickup({ ...input, pickup: pickupAddress ? null : input.pickup }, slot);
 
         const vehicleBusy = await tx.appointment.count({
           where: {
@@ -241,6 +272,7 @@ export class AppointmentsService {
                 })
               : null,
             telebuscaStatus: pickupAddress ? 'PENDING' : null,
+            ...pickup,
             priceSnapshotJson: this.priceSnapshot(pricing, vehicle.sizeCategory, telebuscaFeeCents, plan.coveredCents),
             clientNotes: input.notes || null,
             services: { create: this.serviceItems(pricing, plan.covered) },
@@ -275,6 +307,7 @@ export class AppointmentsService {
     return list.map(toDto).map((a) => ({
       ...a,
       cancellationReason: null,
+      workWindow: null,
       payment: a.payment.status === 'PAID' ? { ...a.payment, adjustmentReason: null } : a.payment,
     }));
   }
@@ -380,6 +413,40 @@ export class AppointmentsService {
     return {
       success: true,
       message: status === 'CANCELLED' ? 'Agendamento desmarcado. O horário ficou livre na agenda.' : undefined,
+      appointment: toDto(updated),
+    };
+  }
+
+  /**
+   * Horário liberado pelo dono: o cliente vai buscar mais tarde, então a lavagem passa para outro período
+   * do mesmo dia e o horário marcado fica livre para outro carro. O término original desfaz.
+   */
+  async adminReleaseSlot(id: string, input: ReleaseSlotInput) {
+    const updated = await this.prisma.$transaction(
+      async (tx) => {
+        const appointment = await tx.appointment.findUnique({
+          where: { id },
+          select: { id: true, status: true, startsAt: true, endsAt: true },
+        });
+        if (!appointment) throw new NotFoundException('Agendamento não encontrado.');
+        if (!RELEASABLE_STATUSES.includes(appointment.status)) {
+          throw new BadRequestException('Só dá para mudar o horário do carro antes de a lavagem começar.');
+        }
+        const work = await this.schedule.moveWork(tx, appointment, input.finishTime);
+        return tx.appointment.update({ where: { id }, data: work, include: APPOINTMENT_INCLUDE });
+      },
+      // Read Committed + lock da grade do dia, como na reserva
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 10000 },
+    );
+
+    const timeZone = await this.schedule.getTimezone();
+    const at = (d: Date) => toZonedTimeString(d, timeZone);
+    return {
+      success: true,
+      message:
+        updated.workStartsAt && updated.workEndsAt
+          ? `Horário liberado. O carro fica pronto às ${at(updated.workEndsAt)} (lavagem das ${at(updated.workStartsAt)} às ${at(updated.workEndsAt)}) e a vaga das ${at(updated.startsAt)} ficou livre.`
+          : 'O carro voltou para o horário marcado.',
       appointment: toDto(updated),
     };
   }
@@ -733,13 +800,9 @@ export class AppointmentsService {
 
     const appointment = await this.prisma.$transaction(
       async (tx) => {
-        const { startsAt, endsAt } = await this.schedule.reserveSlot(
-          tx,
-          input.date,
-          input.time,
-          pricing.durationMinutes,
-          { staff: true },
-        );
+        const slot = await this.schedule.reserveSlot(tx, input.date, input.time, pricing.durationMinutes, { staff: true });
+        const { startsAt, endsAt } = slot;
+        const pickup = resolvePickup(input, slot);
 
         const customer =
           vehicle?.user ??
@@ -788,6 +851,7 @@ export class AppointmentsService {
             userId: customer.id,
             vehicleId: car.id,
             source: 'WHATSAPP',
+            ...pickup,
             customerName: customer.name,
             customerPhone: customer.phone,
             vehiclePlate: car.plate,

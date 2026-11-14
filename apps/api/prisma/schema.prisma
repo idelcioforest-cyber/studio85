@@ -363,6 +363,13 @@ enum AppointmentStatus {
   NO_SHOW
 }
 
+// Retirada do carro escolhida no agendamento
+enum PickupPreference {
+  WAIT // espera no local
+  LATER // busca num horário escolhido
+  END_OF_DAY // busca no fim do dia
+}
+
 enum TelebuscaStatus {
   PENDING
   PICKUP_EN_ROUTE
@@ -410,6 +417,13 @@ model Appointment {
   // Lavagem usada da assinatura: serviços cobertos saem do total
   subscriptionId           String?             @map("subscription_id")
   subscriptionCoveredCents Int                 @default(0) @map("subscription_covered_cents")
+  // Retirada: o cliente espera, busca num horário (pickupAt) ou no fim do dia
+  pickupPreference         PickupPreference?   @map("pickup_preference")
+  pickupAt                 DateTime?           @map("pickup_at")
+  // Horário liberado pelo dono: a lavagem passa para este período e a vaga do horário marcado fica livre.
+  // O cliente continua chegando no horário marcado (startsAt).
+  workStartsAt             DateTime?           @map("work_starts_at")
+  workEndsAt               DateTime?           @map("work_ends_at")
   createdAt                DateTime            @default(now()) @map("created_at")
   updatedAt                DateTime            @updatedAt @map("updated_at")
 
@@ -426,6 +440,7 @@ model Appointment {
   @@index([userId])
   @@index([vehicleId])
   @@index([startsAt, endsAt])
+  @@index([workStartsAt, workEndsAt])
   @@index([status])
   @@index([subscriptionId])
   @@map("appointments")

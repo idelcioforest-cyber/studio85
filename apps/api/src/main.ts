@@ -43,6 +43,8 @@ async function bootstrap() {
               imgSrc: ["'self'", 'data:', 'blob:'],
               // Pagar.me: o navegador gera o token do cartão direto na API deles (o número nunca passa por aqui)
               connectSrc: ["'self'", 'https://api.pagar.me'],
+              // Mapa do Google na página inicial (seção "Onde estamos")
+              frameSrc: ['https://www.google.com', 'https://maps.google.com'],
               workerSrc: ["'self'"],
               manifestSrc: ["'self'"],
               objectSrc: ["'none'"],
