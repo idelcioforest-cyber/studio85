@@ -40,7 +40,8 @@ async function bootstrap() {
               scriptSrc: ["'self'"],
               styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
               fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
-              imgSrc: ["'self'", 'data:', 'blob:'],
+              // Mapa do acompanhamento da entrega (tiles do OpenStreetMap)
+              imgSrc: ["'self'", 'data:', 'blob:', 'https://tile.openstreetmap.org'],
               // Pagar.me: o navegador gera o token do cartão direto na API deles (o número nunca passa por aqui)
               connectSrc: ["'self'", 'https://api.pagar.me'],
               // Mapa do Google na página inicial (seção "Onde estamos")

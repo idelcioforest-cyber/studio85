@@ -6,10 +6,75 @@ import { PasswordInput } from './PasswordInput';
 import { PasswordRules } from './PasswordRules';
 
 /**
- * Primeiro acesso de cliente cadastrado pela equipe: troca a senha provisória e completa os dados.
- * Não dá para pular: fechar a janela encerra a sessão.
+ * Primeiro acesso de quem recebeu senha provisória. Não dá para pular: fechar a janela encerra a sessão.
+ * Cliente cadastrado pela equipe completa os dados; funcionário cadastrado pelo dono só cria a senha.
  */
 export function CompleteProfileModal() {
+  const { user, isStaff } = useAuth();
+  if (!user || !(user.mustChangePassword || user.profileIncomplete)) return null;
+  return isStaff && !user.profileIncomplete ? <StaffFirstPassword /> : <ClientCompleteProfile />;
+}
+
+/** Funcionário: troca a senha provisória pela própria (não pede CPF nem aceite de termos de cliente) */
+function StaffFirstPassword() {
+  const { user, setFirstPassword, logout } = useAuth();
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [error, setError] = useState<ApiError | Error | null>(null);
+  const [loading, setLoading] = useState(false);
+  const fieldError = (field: string) => (error instanceof ApiError ? error.fieldError(field) : undefined);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (password !== confirm) {
+      setError(new Error('A confirmação não é igual à nova senha.'));
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      await setFirstPassword(password);
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error('Não foi possível salvar.'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      onClose={logout}
+      title={`Boas-vindas à equipe, ${user?.name.split(' ')[0] ?? ''}`.trim()}
+      description="Crie uma senha só sua para entrar no painel. A senha provisória para de valer. Fechar esta janela encerra a sessão."
+    >
+      <form onSubmit={handleSubmit} className="space-y-3.5" noValidate>
+        {error && !(error instanceof ApiError && error.fieldErrors.length > 0) && (
+          <p className="rounded-xl border border-danger/30 bg-danger/10 p-3 text-sm text-danger" role="alert">
+            {error.message}
+          </p>
+        )}
+        <div>
+          <Field id="fp-password" label="Nova senha" error={fieldError('newPassword')}>
+            <PasswordInput id="fp-password" autoComplete="new-password" required aria-describedby="fp-password-rules" value={password} onChange={(e) => setPassword(e.target.value)} />
+          </Field>
+          <PasswordRules id="fp-password-rules" value={password} />
+        </div>
+        <Field id="fp-confirm" label="Confirme a nova senha">
+          <PasswordInput id="fp-confirm" autoComplete="new-password" required value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+        </Field>
+        <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
+          <button type="button" onClick={logout} className="btn-secondary">Sair</button>
+          <button type="submit" disabled={loading} className="btn-primary">
+            {loading ? 'Salvando…' : 'Criar senha e entrar'}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function ClientCompleteProfile() {
   const { user, completeProfile, logout } = useAuth();
   const open = Boolean(user && (user.mustChangePassword || user.profileIncomplete));
 

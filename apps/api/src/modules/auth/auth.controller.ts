@@ -29,6 +29,8 @@ import {
   ResetPasswordInput,
   CompleteProfileSchema,
   CompleteProfileInput,
+  FirstPasswordSchema,
+  FirstPasswordInput,
 } from '@autowash/shared';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { Public } from '../../common/decorators/public.decorator';
@@ -145,6 +147,17 @@ export class AuthController {
     @Req() req: Request,
   ) {
     return this.authService.completeProfile(user.id, body, req.ip || req.socket.remoteAddress, req.headers['user-agent']);
+  }
+
+  @Post('first-password')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Primeiro acesso do funcionário: criar a própria senha' })
+  async firstPassword(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body(new ZodValidationPipe(FirstPasswordSchema)) body: FirstPasswordInput,
+  ) {
+    return this.authService.setFirstPassword(user.id, body);
   }
 
   @UseGuards(JwtAuthGuard)

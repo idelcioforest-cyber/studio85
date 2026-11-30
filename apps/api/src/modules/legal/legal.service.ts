@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 
-const PUBLIC_SLUGS = ['terms_of_use', 'privacy_policy', 'cancellation_policy'];
+const PUBLIC_SLUGS = ['terms_of_use', 'privacy_policy', 'cancellation_policy', 'store_cancellation_policy'];
 
 @Injectable()
 export class LegalService {

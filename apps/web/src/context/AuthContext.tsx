@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { canManage, isEmployeeOnly } from '@autowash/shared';
 import { api, SESSION_EXPIRED_EVENT } from '../lib/api';
 
 export interface AuthUser {
@@ -40,12 +41,18 @@ interface AuthModalState {
 
 interface AuthContextType {
   user: AuthUser | null;
+  // Dono ou gerente: vê faturamento, muda preços e cadastra a equipe
   isAdmin: boolean;
+  // Funcionário: entra no painel sem preços nem faturamento
+  isEmployee: boolean;
+  // Dono, gerente ou funcionário: usa o painel em vez da área do cliente
+  isStaff: boolean;
   // Dono da plataforma: vê os indicadores de uso
   isSuperAdmin: boolean;
   isLoggedIn: boolean;
   login: (email: string, password: string, remember?: boolean) => Promise<AuthUser>;
   completeProfile: (data: CompleteProfileData) => Promise<void>;
+  setFirstPassword: (newPassword: string) => Promise<void>;
   logout: () => Promise<void>;
   register: (data: RegisterData) => Promise<{ devVerificationCode?: string }>;
   verifyEmail: (email: string, code: string) => Promise<void>;
@@ -149,6 +156,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(result.user);
   };
 
+  const setFirstPassword = async (newPassword: string) => {
+    const result = await api<{ user: AuthUser }>('/auth/first-password', { method: 'POST', body: { newPassword } });
+    setUser(result.user);
+  };
+
   const logout = async () => {
     try {
       await api('/auth/logout', { method: 'POST' });
@@ -180,7 +192,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setAuthModal({ open: true, mode, reason });
   const closeAuthModal = () => setAuthModal((prev) => ({ ...prev, open: false }));
 
-  const isAdmin = Boolean(user?.roles?.includes('ADMIN') || user?.roles?.includes('MANAGER'));
+  const isAdmin = canManage(user?.roles);
+  const isEmployee = isEmployeeOnly(user?.roles);
+  const isStaff = isAdmin || isEmployee;
   const isSuperAdmin = Boolean(user?.roles?.includes('SUPER_ADMIN'));
   const isLoggedIn = Boolean(user);
 
@@ -189,10 +203,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       value={{
         user,
         isAdmin,
+        isEmployee,
+        isStaff,
         isSuperAdmin,
         isLoggedIn,
         login,
         completeProfile,
+        setFirstPassword,
         logout,
         register,
         verifyEmail,

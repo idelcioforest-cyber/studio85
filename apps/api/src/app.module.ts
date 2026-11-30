@@ -25,6 +25,8 @@ import { PagarmeModule } from './modules/pagarme/pagarme.module';
 import { SubscriptionsModule } from './modules/subscriptions/subscriptions.module';
 import { PlatformModule } from './modules/platform/platform.module';
 import { RevenueModule } from './modules/revenue/revenue.module';
+import { StoreModule } from './modules/store/store.module';
+import { TeamModule } from './modules/team/team.module';
 
 @Module({
   imports: [
@@ -55,6 +57,8 @@ import { RevenueModule } from './modules/revenue/revenue.module';
     SubscriptionsModule,
     PlatformModule,
     RevenueModule,
+    StoreModule,
+    TeamModule,
   ],
   providers: [
     // Rate Limiting global (ForestSecurity Seção 6)

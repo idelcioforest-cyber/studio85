@@ -134,6 +134,86 @@
     animation: fadeIn 0.2s ease-out;
   }
 
+  /* Faixas que rolam para o lado (categorias, mais pedidos) sem barra aparecendo */
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Sacola "pula" quando entra um item */
+  .animate-pop {
+    animation: pop 0.35s ease-out;
+  }
+  @keyframes pop {
+    0% {
+      transform: scale(1);
+    }
+    40% {
+      transform: scale(1.12);
+    }
+    100% {
+      transform: scale(1);
+    }
+  }
+
+  /* Mapa do acompanhamento: pinos e tiles escurecidos no tema escuro */
+  .store-map-pin {
+    background: transparent;
+    border: 0;
+  }
+  .store-map-courier {
+    width: 44px;
+    height: 44px;
+    border-radius: 9999px;
+    background: #18181b;
+    border: 3px solid #f59e0b;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.6);
+    animation: courierPulse 1.8s ease-out infinite;
+  }
+  @keyframes courierPulse {
+    0% {
+      box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.55);
+    }
+    100% {
+      box-shadow: 0 0 0 18px rgba(245, 158, 11, 0);
+    }
+  }
+  .dark .store-map .leaflet-tile-pane {
+    filter: invert(0.9) hue-rotate(180deg) saturate(0.8) brightness(0.95);
+  }
+  .store-map {
+    z-index: 0;
+  }
+
+  /* Ponto "ao vivo" */
+  .live-dot {
+    position: relative;
+  }
+  .live-dot::after {
+    content: '';
+    position: absolute;
+    inset: -4px;
+    border-radius: 9999px;
+    border: 2px solid currentColor;
+    opacity: 0;
+    animation: liveRing 1.6s ease-out infinite;
+  }
+  @keyframes liveRing {
+    0% {
+      transform: scale(0.6);
+      opacity: 0.8;
+    }
+    100% {
+      transform: scale(1.6);
+      opacity: 0;
+    }
+  }
+
   @keyframes fadeIn {
     from {
       opacity: 0;

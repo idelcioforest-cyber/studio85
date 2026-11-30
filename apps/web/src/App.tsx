@@ -5,7 +5,6 @@ import { pageMeta } from '@autowash/shared';
 import {
   Sparkles,
   Car,
-  MapPin,
   Settings,
   Sun,
   Moon,
@@ -20,6 +19,15 @@ import {
   Repeat,
   Megaphone,
   Gauge,
+  Home,
+  ShoppingBag,
+  Package,
+  Boxes,
+  Bike,
+  Ticket,
+  BarChart3,
+  Receipt,
+  Users,
   type LucideIcon,
 } from 'lucide-react';
 import { track } from './lib/analytics';
@@ -28,7 +36,6 @@ import { useAuth } from './context/AuthContext';
 import { AuthModal } from './components/AuthModal';
 import { CompleteProfileModal } from './components/CompleteProfileModal';
 import { InstallBanner, InstallAppLink } from './components/InstallApp';
-import { usePublicSettings } from './lib/queries';
 import { whatsappLink, WHATSAPP_DISPLAY, SHOP_ADDRESS, SHOP_MAPS_URL } from './lib/format';
 import CatalogPage from './pages/CatalogPage';
 import AgendaPage from './pages/AgendaPage';
@@ -47,6 +54,20 @@ import SuperAdminPage from './pages/SuperAdminPage';
 import SubscriptionSetupPage from './pages/SubscriptionSetupPage';
 import ClientAppointmentsPage from './pages/ClientAppointmentsPage';
 import LegalPage from './pages/LegalPage';
+import WelcomePage from './pages/WelcomePage';
+import StorePage from './pages/StorePage';
+import StoreCartPage from './pages/StoreCartPage';
+import StoreOrdersPage from './pages/StoreOrdersPage';
+import StoreOrderPage from './pages/StoreOrderPage';
+import CourierPage from './pages/CourierPage';
+import AdminStoreDashboardPage from './pages/admin-store/AdminStoreDashboardPage';
+import AdminStoreOrdersPage from './pages/admin-store/AdminStoreOrdersPage';
+import AdminStoreProductsPage from './pages/admin-store/AdminStoreProductsPage';
+import AdminStoreStockPage from './pages/admin-store/AdminStoreStockPage';
+import AdminStoreDeliveryPage from './pages/admin-store/AdminStoreDeliveryPage';
+import AdminStoreCouponsPage from './pages/admin-store/AdminStoreCouponsPage';
+import AdminStoreSettingsPage from './pages/admin-store/AdminStoreSettingsPage';
+import AdminTeamPage from './pages/AdminTeamPage';
 
 const THEME_STORAGE_KEY = 'studio85_theme';
 
@@ -79,15 +100,41 @@ function RouteMeta() {
 }
 
 export default function App() {
-  const { user, isLoggedIn, isAdmin, isSuperAdmin, logout, openAuthModal } = useAuth();
+  const { pathname } = useLocation();
+  // Tela do entregador: link próprio, sem o menu do site
+  if (pathname.startsWith('/entregador/')) {
+    return (
+      <Routes>
+        <Route path="/entregador/:token" element={<CourierPage />} />
+      </Routes>
+    );
+  }
+  return <Shell />;
+}
+
+function Shell() {
+  const { pathname } = useLocation();
+  const { user, isLoggedIn, isAdmin, isEmployee, isStaff, isSuperAdmin, logout, openAuthModal } = useAuth();
+  // Painel em dois módulos separados: estética automotiva e conveniência
+  const storeModule = isStaff && pathname.startsWith('/admin/loja');
+  // Funcionário não vê o painel de vendas: a conveniência abre direto nos pedidos
+  const storeHome = isAdmin ? '/admin/loja' : '/admin/loja/pedidos';
+  const { data: storeBoard } = useQuery({
+    queryKey: ['admin', 'store', 'board'],
+    queryFn: () => api<{ orders: { status: string }[] }>('/admin/store/orders'),
+    enabled: isStaff,
+    refetchInterval: storeModule ? false : 15_000,
+  });
+  const newStoreOrders = storeBoard?.orders.filter((o) => o.status === 'PLACED').length ?? 0;
+  // Menu de cima só a partir de 1280 px para o painel e para quem está logado (mais itens)
+  const wideNav = isStaff || isLoggedIn;
 
   // Medição anônima: conta a visita (a equipe da estética automotiva não conta). Espera o login carregar.
   useEffect(() => {
-    if (isAdmin) return;
+    if (isStaff) return;
     const timer = setTimeout(() => track('visit'), 1500);
     return () => clearTimeout(timer);
-  }, [isAdmin]);
-  const { data: settings } = usePublicSettings();
+  }, [isStaff]);
   // Assinaturas só aparecem no painel quando o dono libera (o site público nunca fica sabendo)
   const { data: adminSettings } = useQuery({
     queryKey: ['admin', 'settings'],
@@ -106,7 +153,23 @@ export default function App() {
   }, [darkMode]);
 
   let navLinks: NavItem[];
-  if (isAdmin) {
+  if (storeModule && isEmployee) {
+    navLinks = [
+      { to: '/admin/loja/pedidos', label: 'Pedidos', shortLabel: 'Pedidos', icon: Receipt },
+      { to: '/admin/loja/produtos', label: 'Produtos', shortLabel: 'Produtos', icon: Package },
+      { to: '/admin/loja/estoque', label: 'Estoque', shortLabel: 'Estoque', icon: Boxes },
+    ];
+  } else if (storeModule) {
+    navLinks = [
+      { to: '/admin/loja', label: 'Painel', shortLabel: 'Painel', icon: BarChart3 },
+      { to: '/admin/loja/pedidos', label: 'Pedidos', shortLabel: 'Pedidos', icon: Receipt },
+      { to: '/admin/loja/produtos', label: 'Produtos', shortLabel: 'Produtos', icon: Package },
+      { to: '/admin/loja/estoque', label: 'Estoque', shortLabel: 'Estoque', icon: Boxes },
+      { to: '/admin/loja/entregas', label: 'Entregas', shortLabel: 'Entregas', icon: Bike },
+      { to: '/admin/loja/cupons', label: 'Cupons', shortLabel: 'Cupons', icon: Ticket },
+      { to: '/admin/loja/ajustes', label: 'Ajustes', shortLabel: 'Ajustes', icon: Settings },
+    ];
+  } else if (isAdmin) {
     navLinks = [
       { to: '/admin/patio', label: 'Pátio', shortLabel: 'Pátio', icon: ArrowUpDown },
       { to: '/admin/agenda', label: 'Agenda', shortLabel: 'Agenda', icon: CalendarDays },
@@ -118,29 +181,38 @@ export default function App() {
       { to: '/admin/avisos', label: 'Avisos', shortLabel: 'Avisos', icon: Megaphone },
       { to: '/admin/configuracoes', label: 'Configurações', shortLabel: 'Ajustes', icon: Settings },
     ];
+  } else if (isEmployee) {
+    navLinks = [
+      { to: '/admin/patio', label: 'Pátio', shortLabel: 'Pátio', icon: ArrowUpDown },
+      { to: '/admin/financeiro', label: 'Caixa', shortLabel: 'Caixa', icon: DollarSign },
+    ];
   } else if (isLoggedIn) {
     navLinks = [
-      { to: '/', label: 'Serviços', shortLabel: 'Serviços', icon: Sparkles },
+      { to: '/', label: 'Início', shortLabel: 'Início', icon: Home },
+      { to: '/loja', label: 'Conveniência', shortLabel: 'Loja', icon: ShoppingBag },
       { to: '/agenda', label: 'Agendar', shortLabel: 'Agendar', icon: CalendarDays },
-      { to: '/meus-agendamentos', label: 'Meus agendamentos', shortLabel: 'Agendados', icon: ClipboardList },
+      { to: '/loja/pedidos', label: 'Meus pedidos', shortLabel: 'Pedidos', icon: Receipt },
+      { to: '/meus-agendamentos', label: 'Agendamentos', shortLabel: 'Agendados', icon: ClipboardList },
       { to: '/garagem', label: 'Garagem', shortLabel: 'Garagem', icon: Car },
-      ...(settings?.telebuscaEnabled
-        ? [{ to: '/enderecos', label: 'Endereços', shortLabel: 'Endereços', icon: MapPin }]
-        : []),
     ];
   } else {
     navLinks = [
-      { to: '/', label: 'Serviços', shortLabel: 'Serviços', icon: Sparkles },
-      { to: '/agenda', label: 'Agenda', shortLabel: 'Agenda', icon: CalendarDays },
+      { to: '/', label: 'Início', shortLabel: 'Início', icon: Home },
+      { to: '/servicos', label: 'Serviços', shortLabel: 'Serviços', icon: Sparkles },
+      { to: '/loja', label: 'Conveniência', shortLabel: 'Loja', icon: ShoppingBag },
+      { to: '/agenda', label: 'Agendar', shortLabel: 'Agendar', icon: CalendarDays },
     ];
   }
 
   // Áreas do cliente: sem login não mostram nenhum dado, só o convite para entrar
   const clientOnly = (page: JSX.Element) => {
-    if (isAdmin) return <Navigate to="/admin/patio" replace />;
+    if (isStaff) return <Navigate to="/admin/patio" replace />;
     return isLoggedIn ? page : <SignInRequired onSignIn={openAuthModal} />;
   };
-  const adminOnly = (page: JSX.Element) => (isAdmin ? page : <Navigate to="/" replace />);
+  // Só dono ou gerente (preços, faturamento, configurações e equipe)
+  const adminOnly = (page: JSX.Element) => (isAdmin ? page : <Navigate to={isEmployee ? '/admin/patio' : '/'} replace />);
+  // Dono, gerente ou funcionário (a operação do dia a dia)
+  const staffOnly = (page: JSX.Element) => (isStaff ? page : <Navigate to="/" replace />);
 
   return (
     <div className="flex min-h-screen flex-col bg-canvas text-ink">
@@ -153,18 +225,18 @@ export default function App() {
 
       <header className="sticky top-0 z-40 border-b border-line bg-surface/95 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
-          <Link to={isAdmin ? '/admin/patio' : '/'} className="flex flex-shrink-0 items-center gap-2.5">
+          <Link to={storeModule ? storeHome : isStaff ? '/admin/patio' : '/'} className="flex flex-shrink-0 items-center gap-2.5">
             <img src="/logo-480.png" alt="" className="h-9 w-9 object-contain" />
-            <div className="leading-tight">
+            <div className="hidden leading-tight min-[380px]:block">
               <span className="block text-base font-extrabold tracking-tight text-ink">Studio 85</span>
               <span className="block text-[11px] font-medium text-ink-muted">
-                {isAdmin ? 'Painel de gestão' : 'Estética automotiva'}
+                {storeModule ? 'Conveniência' : isAdmin ? 'Painel de gestão' : isEmployee ? 'Painel da equipe' : 'Estética e conveniência'}
               </span>
             </div>
           </Link>
 
-          {/* O painel tem mais itens: o menu de cima só a partir de 1280 px (antes disso, a barra de baixo) */}
-          <nav aria-label="Principal" className={`hidden items-center gap-1 ${isAdmin ? 'xl:flex' : 'lg:flex'}`}>
+          {/* O painel e a área logada têm mais itens: o menu de cima só a partir de 1280 px (antes disso, a barra de baixo) */}
+          <nav aria-label="Principal" className={`hidden items-center gap-1 ${wideNav ? 'xl:flex' : 'lg:flex'}`}>
             {navLinks.map((item) => (
               <NavLink
                 key={item.to}
@@ -183,6 +255,21 @@ export default function App() {
           </nav>
 
           <div className="flex items-center gap-1.5">
+            {isAdmin && (
+              <NavLink
+                to="/admin/equipe"
+                aria-label="Equipe"
+                className={({ isActive }) =>
+                  `inline-flex items-center gap-2 rounded-lg p-2 text-sm font-semibold transition 2xl:px-3 ${
+                    isActive ? 'bg-subtle text-ink' : 'text-ink-muted hover:bg-subtle hover:text-ink'
+                  }`
+                }
+                title="Equipe"
+              >
+                <Users className="h-5 w-5 2xl:h-4 2xl:w-4" aria-hidden="true" />
+                <span className="hidden 2xl:inline">Equipe</span>
+              </NavLink>
+            )}
             {isSuperAdmin && (
               <NavLink
                 to="/plataforma"
@@ -216,7 +303,7 @@ export default function App() {
                   type="button"
                   onClick={logout}
                   className={`hidden items-center gap-1.5 rounded-lg px-2.5 py-2 text-sm font-semibold text-ink-muted transition hover:bg-subtle hover:text-ink ${
-                    isAdmin ? 'xl:inline-flex' : 'lg:inline-flex'
+                    wideNav ? 'xl:inline-flex' : 'lg:inline-flex'
                   }`}
                 >
                   <LogOut className="h-4 w-4" aria-hidden="true" />
@@ -231,26 +318,57 @@ export default function App() {
             )}
           </div>
         </div>
+        {/* Painel em dois módulos separados: faixa própria para caber em qualquer largura */}
+        {isStaff && (
+          <div className="border-t border-line">
+            <div className="mx-auto flex h-12 max-w-6xl items-center gap-3 px-4 sm:px-6">
+              <ModuleSwitch store={storeModule} newOrders={newStoreOrders} storeHome={storeHome} />
+              <span className="hidden text-xs font-medium text-ink-muted sm:inline">
+                {isEmployee
+                  ? storeModule
+                    ? 'Pedidos, vitrine e estoque da conveniência'
+                    : 'Pátio e caixa da estética automotiva'
+                  : storeModule
+                    ? 'Produtos, pedidos, entregas e vendas da conveniência'
+                    : 'Agenda, pátio e caixa da estética automotiva'}
+              </span>
+            </div>
+          </div>
+        )}
       </header>
 
       <main id="conteudo" className="mx-auto w-full max-w-6xl flex-1 px-4 pb-12 pt-6 sm:px-6 sm:pt-8">
         <InstallBanner />
         <Routes>
-          <Route path="/admin/patio" element={adminOnly(<AdminPatioPage />)} />
+          <Route path="/admin/patio" element={staffOnly(<AdminPatioPage />)} />
           <Route path="/admin/agenda" element={adminOnly(<AdminAgendaPage />)} />
           <Route path="/admin/servicos" element={adminOnly(<AdminServicesPage />)} />
-          <Route path="/admin/financeiro" element={adminOnly(<AdminFinanceiroPage />)} />
+          <Route path="/admin/financeiro" element={staffOnly(<AdminFinanceiroPage />)} />
           <Route path="/admin/pagamentos" element={adminOnly(<AdminPagamentosPage />)} />
           <Route path="/admin/receita" element={adminOnly(<AdminReceitaPage />)} />
           <Route path="/admin/configuracoes" element={adminOnly(<AdminSettingsPage />)} />
           <Route path="/admin/assinaturas" element={adminOnly(<AdminAssinaturasPage />)} />
           <Route path="/admin/avisos" element={adminOnly(<AdminAvisosPage />)} />
+          <Route path="/admin/loja" element={isEmployee ? <Navigate to="/admin/loja/pedidos" replace /> : adminOnly(<AdminStoreDashboardPage />)} />
+          <Route path="/admin/loja/pedidos" element={staffOnly(<AdminStoreOrdersPage />)} />
+          <Route path="/admin/loja/produtos" element={staffOnly(<AdminStoreProductsPage />)} />
+          <Route path="/admin/loja/estoque" element={staffOnly(<AdminStoreStockPage />)} />
+          <Route path="/admin/loja/entregas" element={adminOnly(<AdminStoreDeliveryPage />)} />
+          <Route path="/admin/loja/cupons" element={adminOnly(<AdminStoreCouponsPage />)} />
+          <Route path="/admin/loja/ajustes" element={adminOnly(<AdminStoreSettingsPage />)} />
+          <Route path="/admin/equipe" element={adminOnly(<AdminTeamPage />)} />
           <Route path="/plataforma" element={isSuperAdmin ? <SuperAdminPage /> : <Navigate to="/" replace />} />
           {/* Link privado que o dono manda ao cliente: não aparece em menu nenhum */}
           <Route path="/assinatura/:token" element={<SubscriptionSetupPage />} />
 
-          <Route path="/" element={isAdmin ? <Navigate to="/admin/patio" replace /> : <CatalogPage />} />
-          <Route path="/agenda" element={isAdmin ? <Navigate to="/admin/patio" replace /> : <AgendaPage />} />
+          <Route path="/" element={isStaff ? <Navigate to="/admin/patio" replace /> : <WelcomePage />} />
+          <Route path="/servicos" element={isStaff ? <Navigate to={isAdmin ? '/admin/servicos' : '/admin/patio'} replace /> : <CatalogPage />} />
+          {/* Quem é da equipe e abre a loja cai no painel da conveniência */}
+          <Route path="/loja" element={isStaff ? <Navigate to={storeHome} replace /> : <StorePage />} />
+          <Route path="/loja/sacola" element={isStaff ? <Navigate to={storeHome} replace /> : <StoreCartPage />} />
+          <Route path="/loja/pedidos" element={clientOnly(<StoreOrdersPage />)} />
+          <Route path="/loja/pedidos/:id" element={clientOnly(<StoreOrderPage />)} />
+          <Route path="/agenda" element={isStaff ? <Navigate to="/admin/patio" replace /> : <AgendaPage />} />
           <Route path="/meus-agendamentos" element={clientOnly(<ClientAppointmentsPage />)} />
           <Route path="/garagem" element={clientOnly(<VehiclesPage />)} />
           <Route path="/enderecos" element={clientOnly(<AddressesPage />)} />
@@ -258,15 +376,16 @@ export default function App() {
           <Route path="/termos" element={<LegalPage slug="terms_of_use" />} />
           <Route path="/privacidade" element={<LegalPage slug="privacy_policy" />} />
           <Route path="/cancelamento" element={<LegalPage slug="cancellation_policy" />} />
+          <Route path="/trocas-e-cancelamentos" element={<LegalPage slug="store_cancellation_policy" />} />
 
-          <Route path="*" element={<Navigate to={isAdmin ? '/admin/patio' : '/'} replace />} />
+          <Route path="*" element={<Navigate to={isStaff ? '/admin/patio' : '/'} replace />} />
         </Routes>
       </main>
 
       <nav
         aria-label="Navegação inferior"
         className={`fixed bottom-0 left-0 right-0 z-40 flex items-stretch justify-around border-t border-line bg-surface/95 px-1 pb-[env(safe-area-inset-bottom)] backdrop-blur ${
-          isAdmin ? 'xl:hidden' : 'lg:hidden'
+          wideNav ? 'xl:hidden' : 'lg:hidden'
         }`}
       >
         {navLinks.map((item) => (
@@ -305,7 +424,7 @@ export default function App() {
         )}
       </nav>
 
-      <footer className={`border-t border-line bg-surface pb-24 pt-6 text-sm text-ink-muted ${isAdmin ? 'xl:pb-6' : 'lg:pb-6'}`}>
+      <footer className={`border-t border-line bg-surface pb-24 pt-6 text-sm text-ink-muted ${wideNav ? 'xl:pb-6' : 'lg:pb-6'}`}>
         <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 sm:px-6 md:flex-row md:items-center md:justify-between">
           <div className="space-y-2">
             <p>Studio 85 · Estética automotiva</p>
@@ -315,7 +434,8 @@ export default function App() {
             <nav aria-label="Documentos" className="flex flex-wrap gap-x-4 gap-y-1">
               <Link to="/termos" className="underline hover:text-ink">Termos de Uso</Link>
               <Link to="/privacidade" className="underline hover:text-ink">Privacidade</Link>
-              <Link to="/cancelamento" className="underline hover:text-ink">Cancelamento</Link>
+              <Link to="/cancelamento" className="underline hover:text-ink">Cancelamento da estética</Link>
+              <Link to="/trocas-e-cancelamentos" className="underline hover:text-ink">Trocas da conveniência</Link>
             </nav>
           </div>
           <div className="flex flex-col items-start gap-3 md:items-end">
@@ -337,6 +457,40 @@ export default function App() {
       <AuthModal />
       <CompleteProfileModal />
     </div>
+  );
+}
+
+/** Painel em dois módulos: estética automotiva e conveniência (com aviso de pedido novo na loja) */
+function ModuleSwitch({ store, newOrders, storeHome }: { store: boolean; newOrders: number; storeHome: string }) {
+  return (
+    <nav aria-label="Módulo do painel" className="inline-grid flex-shrink-0 grid-cols-2 gap-1 rounded-xl bg-subtle p-1">
+      <Link
+        to="/admin/patio"
+        aria-current={!store ? 'page' : undefined}
+        className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition sm:px-3 sm:text-sm ${
+          !store ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted hover:text-ink'
+        }`}
+      >
+        <Car className="h-4 w-4" aria-hidden="true" />
+        Estética automotiva
+      </Link>
+      <Link
+        to={newOrders > 0 ? '/admin/loja/pedidos' : storeHome}
+        aria-current={store ? 'page' : undefined}
+        className={`relative inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition sm:px-3 sm:text-sm ${
+          store ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted hover:text-ink'
+        }`}
+      >
+        <ShoppingBag className="h-4 w-4" aria-hidden="true" />
+        Conveniência
+        {newOrders > 0 && (
+          <span className="absolute -right-1.5 -top-1.5 inline-flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-red-600 px-1 text-[11px] font-extrabold text-white">
+            {newOrders}
+            <span className="sr-only"> {newOrders === 1 ? 'pedido novo' : 'pedidos novos'}</span>
+          </span>
+        )}
+      </Link>
+    </nav>
   );
 }
 

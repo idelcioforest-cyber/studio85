@@ -63,7 +63,7 @@ export function resolveStoragePath(storageKey: string): string {
 /**
  * Grava o arquivo com nome aleatório gerado no servidor e devolve a chave interna
  */
-export async function saveStoredFile(folder: 'receipts' | 'photos', buffer: Buffer, ext: string): Promise<string> {
+export async function saveStoredFile(folder: 'receipts' | 'photos' | 'products', buffer: Buffer, ext: string): Promise<string> {
   const storageKey = `${folder}/${randomUUID()}.${ext}`;
   const fullPath = resolveStoragePath(storageKey);
   await fs.mkdir(path.dirname(fullPath), { recursive: true });

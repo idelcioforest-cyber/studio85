@@ -1,19 +1,18 @@
 import { Link } from 'react-router-dom';
 import { LegalDocumentBody, LegalSlug } from '../components/LegalDocument';
 
+const LINKS = {
+  terms: { to: '/termos', label: 'Termos de Uso' },
+  privacy: { to: '/privacidade', label: 'Política de Privacidade' },
+  wash: { to: '/cancelamento', label: 'Cancelamento — Estética automotiva' },
+  store: { to: '/trocas-e-cancelamentos', label: 'Trocas e cancelamentos — Conveniência' },
+};
+
 const related: Record<LegalSlug, { to: string; label: string }[]> = {
-  terms_of_use: [
-    { to: '/privacidade', label: 'Política de Privacidade' },
-    { to: '/cancelamento', label: 'Política de Cancelamento' },
-  ],
-  privacy_policy: [
-    { to: '/termos', label: 'Termos de Uso' },
-    { to: '/cancelamento', label: 'Política de Cancelamento' },
-  ],
-  cancellation_policy: [
-    { to: '/termos', label: 'Termos de Uso' },
-    { to: '/privacidade', label: 'Política de Privacidade' },
-  ],
+  terms_of_use: [LINKS.privacy, LINKS.wash, LINKS.store],
+  privacy_policy: [LINKS.terms, LINKS.wash, LINKS.store],
+  cancellation_policy: [LINKS.terms, LINKS.privacy, LINKS.store],
+  store_cancellation_policy: [LINKS.terms, LINKS.privacy, LINKS.wash],
 };
 
 export default function LegalPage({ slug }: { slug: LegalSlug }) {

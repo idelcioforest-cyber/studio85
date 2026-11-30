@@ -111,3 +111,13 @@ export function generateSecureCode(): string {
   const randomInt = crypto.randomInt(100000, 999999);
   return randomInt.toString();
 }
+
+// Sem caracteres ambíguos (0/O, 1/l/I) para ditar ou digitar sem erro
+const TEMP_PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+
+/**
+ * Senha provisória (mostrada uma única vez): o cliente ou o funcionário troca no primeiro login
+ */
+export function generateTemporaryPassword(length = 10): string {
+  return Array.from({ length }, () => TEMP_PASSWORD_ALPHABET[crypto.randomInt(TEMP_PASSWORD_ALPHABET.length)]).join('');
+}

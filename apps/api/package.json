@@ -15,7 +15,8 @@
     "prisma:seed": "ts-node prisma/seed.ts",
     "test": "jest",
     "test:watch": "jest --watch",
-    "test:cov": "jest --coverage"
+    "test:cov": "jest --coverage",
+    "store:demo": "node prisma/store-demo.cjs"
   },
   "dependencies": {
     "@autowash/shared": "*",

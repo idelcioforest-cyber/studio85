@@ -1,0 +1,266 @@
+import { z } from 'zod';
+import { STORE_FULFILLMENTS, STORE_PAYMENT_METHODS } from '../utils/store';
+
+const TIME_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
+const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const cents = (label: string) =>
+  z.number({ error: `Informe ${label}` }).int(`${label} inválido`).min(0, `${label} não pode ser negativo`).max(100_000_000, `${label} muito alto`);
+const optionalText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max, `Use no máximo ${max} caracteres`)
+    .optional()
+    .nullable()
+    .transform((v) => (v ? v : null));
+
+// ---------------------------------------------------------------- cliente
+
+export const StoreCartItemSchema = z.object({
+  productId: z.string().uuid('Produto inválido'),
+  quantity: z.number().int().min(1, 'Quantidade mínima de 1').max(99, 'Quantidade máxima de 99'),
+});
+
+/** Prévia do pedido: o servidor recalcula preços, taxa, desconto e o que impede a compra */
+export const StoreQuoteSchema = z.object({
+  items: z.array(StoreCartItemSchema).max(60, 'Sacola com itens demais'),
+  fulfillment: z.enum(STORE_FULFILLMENTS, { error: 'Escolha entrega ou retirada' }),
+  addressId: z.string().uuid('Endereço inválido').optional().nullable(),
+  couponCode: z
+    .string()
+    .trim()
+    .max(40)
+    .optional()
+    .nullable()
+    .transform((v) => (v ? v.toUpperCase() : null)),
+});
+export type StoreQuoteInput = z.infer<typeof StoreQuoteSchema>;
+
+export const CreateStoreOrderSchema = StoreQuoteSchema.extend({
+  items: z.array(StoreCartItemSchema).min(1, 'Sua sacola está vazia').max(60, 'Sacola com itens demais'),
+  paymentMethod: z.enum(STORE_PAYMENT_METHODS, { error: 'Escolha a forma de pagamento' }),
+  // Dinheiro: "troco para quanto?" (vazio = não precisa de troco)
+  changeForCents: z.number().int().min(0).max(100_000_00).optional().nullable(),
+  notes: optionalText(300),
+  // Bebida alcoólica: declaração de maioridade e data de nascimento (se ainda não estiver no cadastro)
+  ageConfirmed: z.boolean().optional(),
+  birthDate: z.string().regex(DATE_REGEX, 'Data de nascimento inválida').optional().nullable(),
+});
+export type CreateStoreOrderInput = z.infer<typeof CreateStoreOrderSchema>;
+
+export const StoreCancelSchema = z.object({
+  reason: z.string().trim().min(3, 'Informe o motivo').max(160, 'Motivo com no máximo 160 caracteres'),
+});
+export type StoreCancelInput = z.infer<typeof StoreCancelSchema>;
+
+export const StoreRatingSchema = z.object({
+  rating: z.number().int().min(1, 'Dê de 1 a 5 estrelas').max(5, 'Dê de 1 a 5 estrelas'),
+  comment: optionalText(300),
+});
+export type StoreRatingInput = z.infer<typeof StoreRatingSchema>;
+
+// Trocar a forma de pagamento enquanto o pedido espera o pagamento pelo app (ex.: cartão recusado)
+export const StoreChangePaymentSchema = z.object({
+  paymentMethod: z.enum(STORE_PAYMENT_METHODS, { error: 'Escolha a forma de pagamento' }),
+  changeForCents: z.number().int().min(0).max(100_000_00).optional().nullable(),
+});
+export type StoreChangePaymentInput = z.infer<typeof StoreChangePaymentSchema>;
+
+// ---------------------------------------------------------------- dono
+
+export const StoreProductSchema = z
+  .object({
+    categoryId: z.string().uuid('Escolha a categoria'),
+    name: z.string().trim().min(2, 'Informe o nome do produto').max(100, 'Nome com no máximo 100 caracteres'),
+    description: optionalText(500),
+    unitLabel: optionalText(40),
+    priceCents: cents('o preço').min(1, 'Informe o preço'),
+    promoPriceCents: cents('o preço promocional').optional().nullable(),
+    costCents: cents('o custo').optional().nullable(),
+    barcode: z
+      .string()
+      .trim()
+      .regex(/^\d{0,20}$/, 'Código de barras só com números')
+      .optional()
+      .nullable()
+      .transform((v) => (v ? v : null)),
+    minStock: z.number().int().min(0).max(100_000).default(0),
+    maxPerOrder: z.number().int().min(1).max(99).optional().nullable(),
+    trackStock: z.boolean().default(true),
+    isCold: z.boolean().default(false),
+    isAgeRestricted: z.boolean().default(false),
+    isFeatured: z.boolean().default(false),
+    isActive: z.boolean().default(true),
+    tint: z
+      .string()
+      .regex(/^#[0-9a-fA-F]{6}$/, 'Cor inválida')
+      .optional()
+      .nullable(),
+    // Só no cadastro: quantidade que já está na prateleira (vira uma entrada de estoque)
+    initialStock: z.number().int().min(0).max(100_000).optional(),
+  })
+  .refine((p) => p.promoPriceCents == null || p.promoPriceCents < p.priceCents, {
+    message: 'O preço promocional precisa ser menor que o preço normal',
+    path: ['promoPriceCents'],
+  });
+export type StoreProductInput = z.infer<typeof StoreProductSchema>;
+
+export const StoreCategorySchema = z.object({
+  name: z.string().trim().min(2, 'Informe o nome da categoria').max(60),
+  icon: z.string().trim().max(30).default('package'),
+  isActive: z.boolean().default(true),
+});
+export type StoreCategoryInput = z.infer<typeof StoreCategorySchema>;
+
+export const StoreReorderSchema = z.object({ ids: z.array(z.string().uuid()).min(1).max(500) });
+export type StoreReorderInput = z.infer<typeof StoreReorderSchema>;
+
+/**
+ * Estoque: entrada de mercadoria (soma), perda (tira) ou contagem (a quantidade informada vira o estoque).
+ * Todo lançamento leva motivo e fica no histórico com quem fez.
+ */
+export const StoreStockMovementSchema = z
+  .object({
+    productId: z.string().uuid('Escolha o produto'),
+    type: z.enum(['PURCHASE', 'LOSS', 'ADJUSTMENT'], { error: 'Escolha o tipo de lançamento' }),
+    quantity: z.number({ error: 'Informe a quantidade' }).int('Quantidade inteira').min(0).max(100_000),
+    unitCostCents: cents('o custo').optional().nullable(),
+    reason: optionalText(160),
+  })
+  .refine((m) => m.type === 'ADJUSTMENT' || m.quantity > 0, { message: 'Informe uma quantidade maior que zero', path: ['quantity'] })
+  .refine((m) => m.type !== 'LOSS' || Boolean(m.reason), { message: 'Diga o motivo da perda', path: ['reason'] });
+export type StoreStockMovementInput = z.infer<typeof StoreStockMovementSchema>;
+
+export const StoreZoneSchema = z
+  .object({
+    name: z.string().trim().min(2, 'Dê um nome para a área').max(60),
+    neighborhoods: z
+      .array(z.string().trim().min(2).max(80))
+      .min(1, 'Informe pelo menos um bairro')
+      .max(80, 'Bairros demais numa área só'),
+    feeCents: cents('a taxa'),
+    etaMinMinutes: z.number().int().min(5, 'Mínimo de 5 minutos').max(240),
+    etaMaxMinutes: z.number().int().min(5).max(300),
+    isActive: z.boolean().default(true),
+  })
+  .refine((z0) => z0.etaMaxMinutes >= z0.etaMinMinutes, { message: 'O tempo máximo precisa ser maior que o mínimo', path: ['etaMaxMinutes'] });
+export type StoreZoneInput = z.infer<typeof StoreZoneSchema>;
+
+export const StoreCourierSchema = z.object({
+  name: z.string().trim().min(2, 'Informe o nome do entregador').max(80),
+  phone: z
+    .string()
+    .trim()
+    .max(20)
+    .optional()
+    .nullable()
+    .transform((v) => (v ? v.replace(/\D/g, '') || null : null)),
+  vehicle: optionalText(60),
+  isActive: z.boolean().default(true),
+});
+export type StoreCourierInput = z.infer<typeof StoreCourierSchema>;
+
+const StoreDayHoursSchema = z
+  .object({
+    dayOfWeek: z.number().int().min(0).max(6),
+    isOpen: z.boolean(),
+    open: z.string().regex(TIME_REGEX, 'Horário inválido'),
+    close: z.string().regex(TIME_REGEX, 'Horário inválido'),
+  })
+  .refine((d) => !d.isOpen || d.open !== d.close, { message: 'Abertura e fechamento iguais', path: ['close'] });
+
+export const StoreSettingsSchema = z.object({
+  storeName: z.string().trim().min(2).max(80),
+  tagline: optionalText(160),
+  isOpen: z.boolean(),
+  hours: z.array(StoreDayHoursSchema).length(7, 'Informe os 7 dias da semana'),
+  deliveryEnabled: z.boolean(),
+  pickupEnabled: z.boolean(),
+  minOrderCents: cents('o pedido mínimo'),
+  freeDeliveryAboveCents: cents('o valor para entrega grátis').optional().nullable(),
+  preparationMinutes: z.number().int().min(0).max(120),
+  acceptCash: z.boolean(),
+  acceptCardOnDelivery: z.boolean(),
+  acceptPixOnline: z.boolean(),
+  acceptCardOnline: z.boolean(),
+  legalName: optionalText(150),
+  document: z
+    .string()
+    .trim()
+    .max(20)
+    .optional()
+    .nullable()
+    .transform((v) => (v ? v.replace(/\D/g, '') || null : null)),
+  // Posição da loja no mapa do acompanhamento (o dono pode usar a localização do celular na loja)
+  storeLat: z.number().min(-90).max(90).optional().nullable(),
+  storeLng: z.number().min(-180).max(180).optional().nullable(),
+});
+export type StoreSettingsInput = z.infer<typeof StoreSettingsSchema>;
+
+/** Pausa: por alguns minutos ou até o fim do dia (minutes = null) */
+export const StorePauseSchema = z.object({
+  minutes: z.number().int().min(5).max(24 * 60).nullable(),
+  reason: optionalText(120),
+});
+export type StorePauseInput = z.infer<typeof StorePauseSchema>;
+
+export const StoreCouponSchema = z
+  .object({
+    code: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z0-9_-]{3,40}$/, 'Use de 3 a 40 letras, números, - ou _ (sem espaço)'),
+    description: optionalText(255),
+    discountType: z.enum(['PERCENTAGE', 'FIXED_AMOUNT']),
+    discountValue: z.number().int().min(0).max(100_000_00),
+    freeDelivery: z.boolean().default(false),
+    minOrderCents: cents('o pedido mínimo').default(0),
+    maxDiscountCents: cents('o desconto máximo').optional().nullable(),
+    maxRedemptionsGlobal: z.number().int().min(1).max(1_000_000).optional().nullable(),
+    maxRedemptionsPerUser: z.number().int().min(1).max(1000).default(1),
+    firstOrderOnly: z.boolean().default(false),
+    startsAt: z.string().regex(DATE_REGEX).optional().nullable(),
+    endsAt: z.string().regex(DATE_REGEX).optional().nullable(),
+    isActive: z.boolean().default(true),
+  })
+  .refine((c) => c.discountValue > 0 || c.freeDelivery, { message: 'Dê um desconto ou marque entrega grátis', path: ['discountValue'] })
+  .refine((c) => c.discountType !== 'PERCENTAGE' || c.discountValue <= 100, { message: 'Percentual de no máximo 100%', path: ['discountValue'] })
+  .refine((c) => !c.startsAt || !c.endsAt || c.startsAt <= c.endsAt, { message: 'O fim precisa ser depois do início', path: ['endsAt'] });
+export type StoreCouponInput = z.infer<typeof StoreCouponSchema>;
+
+export const StoreDispatchSchema = z.object({ courierId: z.string().uuid('Escolha o entregador').nullable() });
+export type StoreDispatchInput = z.infer<typeof StoreDispatchSchema>;
+
+/** Concluir: o código do cliente (o dono pode concluir sem ele) e a conferência do documento (+18) */
+export const StoreDeliverSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{4}$/, 'O código tem 4 números')
+    .optional()
+    .nullable(),
+  documentChecked: z.boolean().optional(),
+  skipCode: z.boolean().optional(),
+});
+export type StoreDeliverInput = z.infer<typeof StoreDeliverSchema>;
+
+export const CourierProblemSchema = z.object({ reason: z.string().trim().min(3, 'Diga o que aconteceu').max(160) });
+export type CourierProblemInput = z.infer<typeof CourierProblemSchema>;
+
+export const CourierLocationSchema = z.object({
+  lat: z.number().min(-90).max(90),
+  lng: z.number().min(-180).max(180),
+  accuracy: z.number().min(0).max(100_000).optional(),
+});
+export type CourierLocationInput = z.infer<typeof CourierLocationSchema>;
+
+export const StoreDashboardQuerySchema = z.object({
+  period: z.enum(['today', '7d', '30d', 'month']).default('7d'),
+});
+export type StoreDashboardQueryInput = z.infer<typeof StoreDashboardQuerySchema>;
+
+export const StoreOrdersQuerySchema = z.object({
+  date: z.string().regex(DATE_REGEX).optional(),
+});
+export type StoreOrdersQueryInput = z.infer<typeof StoreOrdersQuerySchema>;

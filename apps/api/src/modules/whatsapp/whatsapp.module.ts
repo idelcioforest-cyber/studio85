@@ -7,6 +7,6 @@ import { CampaignsService } from './campaigns.service';
 @Module({
   controllers: [WhatsAppController],
   providers: [WhatsAppBridgeService, NotificationsService, CampaignsService],
-  exports: [NotificationsService],
+  exports: [NotificationsService, WhatsAppBridgeService],
 })
 export class WhatsAppModule {}

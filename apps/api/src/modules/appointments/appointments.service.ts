@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException, ConflictException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { AppointmentStatus, Prisma, VehicleSizeCategory as DbVehicleSize } from '@prisma/client';
 import * as crypto from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -26,7 +26,7 @@ import {
   deleteStoredFile,
   resolveStoragePath,
 } from '../../common/utils/private-storage.util';
-import { hashPassword } from '../../common/utils/crypto.util';
+import { generateTemporaryPassword, hashPassword } from '../../common/utils/crypto.util';
 
 // Arquivo recebido pelo upload multipart (armazenado em memória até a validação)
 export interface UploadedFileData {
@@ -168,13 +168,6 @@ export function resolvePickup(
 
 const STAFF_ROLES = ['ADMIN', 'MANAGER', 'ATTENDANT', 'WASHER'];
 const MAX_PHOTOS_PER_APPOINTMENT = 30;
-
-// Sem caracteres ambíguos (0/O, 1/l/I) para ditar ou digitar sem erro
-const TEMP_PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
-
-function generateTemporaryPassword(length = 10): string {
-  return Array.from({ length }, () => TEMP_PASSWORD_ALPHABET[crypto.randomInt(TEMP_PASSWORD_ALPHABET.length)]).join('');
-}
 
 @Injectable()
 export class AppointmentsService {
@@ -590,7 +583,7 @@ export class AppointmentsService {
    * O valor cobrado pode diferir do total (desconto ou acréscimo na hora); a diferença fica no pedido.
    * Trava a linha do agendamento para que dois caixas não recebam o mesmo carro.
    */
-  async adminPay(id: string, input: PayAppointmentInput) {
+  async adminPay(id: string, input: PayAppointmentInput, allowAdjust = true) {
     const { method } = input;
     await this.prisma.$transaction(
       async (tx) => {
@@ -607,6 +600,9 @@ export class AppointmentsService {
           throw new ConflictException('Este atendimento já foi pago.');
         }
 
+        if (!allowAdjust && input.amountCents != null && input.amountCents !== appointment.totalPriceCents) {
+          throw new ForbiddenException('Desconto ou mudança de valor só com o dono. Receba o valor do atendimento.');
+        }
         const chargedCents = input.amountCents ?? appointment.totalPriceCents;
         const adjustmentCents = appointment.totalPriceCents - chargedCents;
         const adjustmentReason = adjustmentCents !== 0 ? input.adjustmentReason || null : null;
@@ -986,9 +982,10 @@ export class AppointmentsService {
   /**
    * Caixa do dia: recebimentos por forma de pagamento e atendimentos ainda a receber
    */
-  async adminCash(date?: string) {
+  async adminCash(date?: string, withTotals = true) {
     const timeZone = await this.schedule.getTimezone();
-    const day = date || toZonedDateString(new Date(), timeZone);
+    // Funcionário: sempre o dia de hoje
+    const day = (withTotals && date) || toZonedDateString(new Date(), timeZone);
     const dayStart = zonedTimeToUtc(day, '00:00', timeZone);
     const dayEnd = zonedTimeToUtc(addDays(day, 1), '00:00', timeZone);
 
@@ -1021,12 +1018,14 @@ export class AppointmentsService {
 
     return {
       date: day,
-      totals: {
-        receivedCents: Object.values(byMethod).reduce((acc, v) => acc + v, 0),
-        pendingCents: pending.reduce((acc, a) => acc + a.totalPriceCents, 0),
-        discountCents,
-        byMethod,
-      },
+      totals: withTotals
+        ? {
+            receivedCents: Object.values(byMethod).reduce((acc, v) => acc + v, 0),
+            pendingCents: pending.reduce((acc, a) => acc + a.totalPriceCents, 0),
+            discountCents,
+            byMethod,
+          }
+        : null,
       received: received.map((r) => r.appointment),
       pending,
     };

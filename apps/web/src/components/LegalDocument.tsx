@@ -2,7 +2,7 @@ import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api';
 
-export type LegalSlug = 'terms_of_use' | 'privacy_policy' | 'cancellation_policy';
+export type LegalSlug = 'terms_of_use' | 'privacy_policy' | 'cancellation_policy' | 'store_cancellation_policy';
 
 interface LegalDoc {
   slug: LegalSlug;

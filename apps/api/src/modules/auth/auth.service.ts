@@ -17,6 +17,7 @@ import {
   ForgotPasswordInput,
   ResetPasswordInput,
   CompleteProfileInput,
+  FirstPasswordInput,
   UserRole,
 } from '@autowash/shared';
 import {
@@ -496,6 +497,43 @@ export class AuthService {
         email: user.email,
         phone: user.phone,
         roles: user.roles.map((r) => r.role.name),
+        mustChangePassword: false,
+        profileIncomplete: false,
+      },
+    };
+  }
+
+  /**
+   * Primeiro acesso do funcionário cadastrado pelo dono: troca a senha provisória pela própria (sem pedir CPF)
+   */
+  async setFirstPassword(userId: string, input: FirstPasswordInput) {
+    const current = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { roles: { include: { role: true } } },
+    });
+    if (!current) throw new UnauthorizedException('Sessão inválida.');
+    const roles = current.roles.map((r) => r.role.name);
+    if (!current.mustChangePassword || current.profileIncomplete || !roles.some((role) => STAFF_ROLES.includes(role))) {
+      throw new BadRequestException('Sua senha já foi criada.');
+    }
+    if (await verifyPassword(current.passwordHash, input.newPassword)) {
+      throw new BadRequestException('Crie uma senha diferente da provisória.');
+    }
+
+    const user = await this.prisma.user.update({
+      where: { id: userId },
+      data: { passwordHash: await hashPassword(input.newPassword), mustChangePassword: false },
+    });
+
+    return {
+      success: true,
+      message: 'Senha criada. Bom trabalho!',
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        phone: user.phone,
+        roles,
         mustChangePassword: false,
         profileIncomplete: false,
       },

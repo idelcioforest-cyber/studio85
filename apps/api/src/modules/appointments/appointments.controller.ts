@@ -39,6 +39,7 @@ import {
   GrantAccessInput,
   PhotoCategorySchema,
   UserRole,
+  canManage,
 } from '@autowash/shared';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { CurrentUser, AuthenticatedUser } from '../../common/decorators/current-user.decorator';
@@ -183,13 +184,16 @@ export class AppointmentsController {
   @Post('admin/appointments/:id/pay')
   @ApiOperation({ summary: 'Registrar pagamento na retirada (Pix, cartão ou dinheiro)' })
   async adminPay(
+    @CurrentUser() user: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(PayAppointmentSchema)) body: PayAppointmentInput,
   ) {
-    return this.appointmentsService.adminPay(id, body);
+    // Funcionário recebe pelo valor do atendimento: desconto ou acréscimo só com o dono
+    return this.appointmentsService.adminPay(id, body, canManage(user.roles));
   }
 
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.ATTENDANT)
+  // Desfazer recebimento: só o dono (evita lançar e apagar dinheiro recebido)
+  @Roles(UserRole.ADMIN, UserRole.MANAGER)
   @Delete('admin/appointments/:id/pay')
   @ApiOperation({ summary: 'Desfazer recebimento lançado por engano (somente no mesmo dia)' })
   async adminUnpay(@Param('id', ParseUUIDPipe) id: string) {
@@ -230,8 +234,10 @@ export class AppointmentsController {
   @Get('admin/cash')
   @ApiOperation({ summary: 'Caixa do dia: recebidos por forma de pagamento e atendimentos a receber' })
   async adminCash(
+    @CurrentUser() user: AuthenticatedUser,
     @Query(new ZodValidationPipe(AdminAppointmentsQuerySchema)) query: AdminAppointmentsQueryInput,
   ) {
-    return this.appointmentsService.adminCash(query.date);
+    // Funcionário vê só o caixa de hoje, sem os totais (o faturamento fica com o dono)
+    return this.appointmentsService.adminCash(query.date, canManage(user.roles));
   }
 }

@@ -31,6 +31,18 @@ const SETTLED: PaymentStatus[] = ['PAID', 'PARTIALLY_REFUNDED', 'REFUNDED', 'DIS
 
 type PaymentWithAppointment = Prisma.PaymentGetPayload<{ include: { order: { include: { appointment: true } } } }>;
 
+/** Quem paga e o que está sendo pago numa cobrança online (agendamento ou pedido da conveniência) */
+export interface OnlineChargeTarget {
+  orderId: string;
+  user: { name: string; email: string; cpf: string; phone: string };
+  itemCode: string;
+  itemDescription: string;
+  metadata: Record<string, string>;
+}
+
+/** Pagamento mudou de situação (pago, expirado, estornado...): outros módulos reagem (ex.: a conveniência) */
+export type PaymentChangeListener = (payment: Payment, storeOrderId: string | null) => Promise<void>;
+
 /**
  * Pagamento online (Pix e cartão) com split no Pagar.me. Opcional: quem não paga online paga na loja.
  * O status sempre vem da API (resposta da criação, consulta ou webhook reconsultado), nunca do navegador.
@@ -38,12 +50,22 @@ type PaymentWithAppointment = Prisma.PaymentGetPayload<{ include: { order: { inc
 @Injectable()
 export class PagarmePaymentsService {
   private readonly logger = new Logger(PagarmePaymentsService.name);
+  private readonly listeners: PaymentChangeListener[] = [];
 
   constructor(
     private prisma: PrismaService,
     private client: PagarmeClient,
     private recipients: PagarmeRecipientService,
   ) {}
+
+  /** Pedido como está no Pagar.me agora (usado pela conferência da conveniência) */
+  fetchRemoteOrder(externalOrderId: string) {
+    return this.client.getOrder(externalOrderId);
+  }
+
+  onPaymentChange(listener: PaymentChangeListener) {
+    this.listeners.push(listener);
+  }
 
   /** O site só mostra "Pagar agora" com Pagar.me configurado e o recebedor do lava-jato liberado */
   async onlineConfig() {
@@ -179,16 +201,22 @@ export class PagarmePaymentsService {
       )?.id;
     if (!located) return null;
 
-    return this.prisma.$transaction(
+    let changed = false;
+    let storeOrderId: string | null = null;
+    const result = await this.prisma.$transaction(
       async (tx) => {
         await tx.$queryRaw`SELECT id FROM payments WHERE id = ${located} FOR UPDATE`;
-        const payment = await tx.payment.findUniqueOrThrow({ where: { id: located }, include: { order: { include: { appointment: true } } } });
+        const payment = await tx.payment.findUniqueOrThrow({ where: { id: located }, include: { order: { include: { appointment: true, storeOrder: true } } } });
         const next = this.mapCharge(charge, payment);
+        storeOrderId = payment.order.storeOrderId;
         const tx0 = charge.last_transaction;
 
         const becamePaid = !SETTLED.includes(payment.status) && SETTLED.includes(next.status);
         const refundDelta = next.refundedCents - payment.refundedCents;
-        const origin = payment.order.appointment?.readableCode ?? (payment.order.subscriptionId ? 'Assinatura' : 'Online');
+        changed = next.status !== payment.status || next.refundedCents !== payment.refundedCents;
+        const origin =
+          payment.order.appointment?.readableCode ??
+          (payment.order.storeOrder ? `Conveniência ${payment.order.storeOrder.code}` : payment.order.subscriptionId ? 'Assinatura' : 'Online');
         const label = `${origin} · Pagar.me ${payment.method === 'PIX' ? 'Pix' : 'cartão'}`;
 
         const updated = await tx.payment.update({
@@ -225,10 +253,18 @@ export class PagarmePaymentsService {
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
     );
+    if (changed) {
+      for (const listener of this.listeners) {
+        await listener(result, storeOrderId).catch((error) =>
+          this.logger.error(`Falha ao avisar a mudança do pagamento ${result.id}: ${(error as Error).message}`),
+        );
+      }
+    }
+    return result;
   }
 
   /** Estorno total ou parcial pelo admin. O Pagar.me desfaz o split proporcionalmente. */
-  async refund(paymentId: string, input: RefundPaymentInput, adminUserId: string) {
+  async refund(paymentId: string, input: RefundPaymentInput, adminUserId: string | null) {
     const payment = await this.prisma.payment.findUnique({ where: { id: paymentId } });
     if (!payment || payment.provider !== 'PAGARME') throw new NotFoundException('Pagamento online não encontrado.');
     if (!['PAID', 'PARTIALLY_REFUNDED'].includes(payment.status) || !payment.providerTransactionId) {
@@ -421,6 +457,57 @@ export class PagarmePaymentsService {
     installments: number,
     paymentFor: (split: ReturnType<typeof buildSplit> | undefined) => Record<string, unknown>,
   ) {
+    const services = appointment.services.map((s) => s.serviceNameSnapshot).join(' + ');
+    return this.chargeOrder(
+      {
+        orderId: order.id,
+        user,
+        itemCode: appointment.readableCode,
+        itemDescription: `${services} · ${appointment.vehicleLabel}`,
+        metadata: { appointment_id: appointment.id, booking_code: appointment.readableCode },
+      },
+      method,
+      price,
+      installments,
+      paymentFor,
+    );
+  }
+
+  /** Pix do pedido (reaproveita o QR ainda válido) */
+  async pixFor(target: OnlineChargeTarget, baseCents: number) {
+    const reusable = await this.prisma.payment.findFirst({
+      where: { orderId: target.orderId, provider: 'PAGARME', method: 'PIX', status: 'PENDING', expiresAt: { gt: new Date(Date.now() + 60_000) } },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (reusable) return this.view(reusable);
+    const charge = pixCharge(baseCents, await this.feeRates());
+    return this.chargeOrder(target, 'PIX', charge, 1, (split) => ({
+      payment_method: 'pix',
+      pix: { expires_in: PIX_EXPIRES_IN_SECONDS },
+      ...(split ? { split } : {}),
+    }));
+  }
+
+  async cardFor(target: OnlineChargeTarget, baseCents: number, input: CardPaymentInput) {
+    const rates = await this.feeRates();
+    const installments = Math.min(input.installments, rates.maxInstallments);
+    const charge = cardCharge(baseCents, installments, rates);
+    return this.chargeOrder(target, 'CREDIT_CARD', charge, installments, (split) => ({
+      payment_method: 'credit_card',
+      credit_card: { installments, statement_descriptor: 'STUDIO85', card_token: input.cardToken },
+      ...(split ? { split } : {}),
+    }));
+  }
+
+  /** Cria o pagamento local e o pedido no Pagar.me, com split (ou tudo para a plataforma no modo temporário) */
+  async chargeOrder(
+    target: OnlineChargeTarget,
+    method: 'PIX' | 'CREDIT_CARD',
+    price: FeeCharge,
+    installments: number,
+    paymentFor: (split: ReturnType<typeof buildSplit> | undefined) => Record<string, unknown>,
+  ) {
+    const user = target.user;
     const washer = await this.recipients.activeWasher();
     // Modo temporário sem recebedor do lava-jato: o valor todo fica na conta da plataforma, sem divisão
     const feePercent = washer ? this.recipients.feePercentFor(washer) : 100;
@@ -430,7 +517,7 @@ export class PagarmePaymentsService {
 
     const payment = await this.prisma.payment.create({
       data: {
-        orderId: order.id,
+        orderId: target.orderId,
         provider: 'PAGARME',
         method,
         amountCents: amount,
@@ -443,7 +530,6 @@ export class PagarmePaymentsService {
       },
     });
 
-    const services = appointment.services.map((s) => s.serviceNameSnapshot).join(' + ');
     const body = {
       code: payment.id,
       customer: {
@@ -455,14 +541,13 @@ export class PagarmePaymentsService {
         phones: { mobile_phone: { country_code: '55', area_code: user.phone.slice(0, 2), number: user.phone.slice(2) } },
       },
       items: [
-        { amount: price.baseCents, description: `${services} · ${appointment.vehicleLabel}`.slice(0, 250), quantity: 1, code: appointment.readableCode },
+        { amount: price.baseCents, description: target.itemDescription.slice(0, 250), quantity: 1, code: target.itemCode },
         // Taxa do cartão, paga pelo cliente
         ...(price.feeCents > 0 ? [{ amount: price.feeCents, description: 'Taxa do cartão', quantity: 1, code: 'TAXA' }] : []),
       ],
       metadata: {
+        ...target.metadata,
         source: pagarmeConfig.sourceTag,
-        appointment_id: appointment.id,
-        booking_code: appointment.readableCode,
         payment_id: payment.id,
       },
       payments: [paymentFor(split)],

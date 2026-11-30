@@ -45,6 +45,8 @@ model User {
   passwordResetToken      String?    @map("password_reset_token") @db.VarChar(128)
   passwordResetExpiresAt  DateTime?  @map("password_reset_expires_at")
   passwordResetAttempts   Int        @default(0) @map("password_reset_attempts")
+  // Data de nascimento (AAAA-MM-DD): pedida só para comprar bebida alcoólica na conveniência
+  birthDate               String?    @map("birth_date") @db.VarChar(10)
   createdAt               DateTime   @default(now()) @map("created_at")
   updatedAt               DateTime   @updatedAt @map("updated_at")
 
@@ -60,6 +62,7 @@ model User {
   legalAcceptances   LegalAcceptance[]
   subscriptions      CustomerSubscription[]
   activityDays       UserActivityDay[]
+  storeOrders        StoreOrder[]
 
   @@index([status])
   @@map("users")
@@ -617,6 +620,8 @@ model Order {
   appointmentId     String?     @unique @map("appointment_id")
   workOrderId       String?     @unique @map("work_order_id")
   subscriptionId    String?     @map("subscription_id")
+  // Pedido da conveniência pago pelo app (Pix/cartão)
+  storeOrderId      String?     @unique @map("store_order_id")
   // Nulo para clientes de balcão (sem conta no app)
   userId            String?     @map("user_id")
   status            OrderStatus @default(PENDING)
@@ -635,6 +640,7 @@ model Order {
   user              User?                 @relation(fields: [userId], references: [id], onDelete: Restrict)
   payments          Payment[]
   couponRedemptions CouponRedemption[]
+  storeOrder        StoreOrder?           @relation(fields: [storeOrderId], references: [id], onDelete: SetNull)
 
   @@index([userId])
   @@index([subscriptionId])
@@ -829,10 +835,14 @@ model Coupon {
   startsAt              DateTime?    @map("starts_at")
   endsAt                DateTime?    @map("ends_at")
   isActive              Boolean      @default(true) @map("is_active")
+  // Conveniência: zera a taxa de entrega (além do desconto, se houver) e/ou vale só no primeiro pedido
+  freeDelivery          Boolean      @default(false) @map("free_delivery")
+  firstOrderOnly        Boolean      @default(false) @map("first_order_only")
   createdAt             DateTime     @default(now()) @map("created_at")
   updatedAt             DateTime     @updatedAt @map("updated_at")
 
   redemptions CouponRedemption[]
+  storeOrders StoreOrder[]
 
   @@map("coupons")
 }
@@ -1103,4 +1113,284 @@ model CustomerSubscription {
   @@index([vehicleId])
   @@index([status])
   @@map("customer_subscriptions")
+}
+
+// -----------------------------------------------------------------------------
+// 13. Conveniência: loja com tele-entrega (separada da lavagem)
+// -----------------------------------------------------------------------------
+
+enum StoreOrderStatus {
+  AWAITING_PAYMENT // Pix ou cartão pelo app ainda não confirmado
+  PLACED // recebido: esperando a loja aceitar
+  ACCEPTED // aceito: separando os itens
+  READY // pronto: esperando o entregador (ou pronto para retirada)
+  OUT_FOR_DELIVERY // saiu para entrega
+  DELIVERED // entregue (ou retirado na loja)
+  CANCELLED
+}
+
+enum StoreFulfillment {
+  DELIVERY
+  PICKUP
+}
+
+enum StorePaymentMethod {
+  PIX_ONLINE
+  CARD_ONLINE
+  CASH // dinheiro na entrega ou na retirada
+  CARD_ON_DELIVERY // maquininha na entrega ou na retirada
+}
+
+enum StoreStockMovementType {
+  PURCHASE // entrada de mercadoria
+  SALE // saída por pedido
+  CANCEL // volta ao estoque por pedido cancelado
+  ADJUSTMENT // contagem / correção
+  LOSS // perda, avaria ou vencido
+}
+
+model StoreSettings {
+  id                     String    @id @default(uuid())
+  storeName              String    @default("Conveniência Studio 85") @map("store_name") @db.VarChar(80)
+  tagline                String?   @db.VarChar(160)
+  // Chave geral do dono e pausa temporária (com motivo)
+  isOpen                 Boolean   @default(true) @map("is_open")
+  pausedUntil            DateTime? @map("paused_until")
+  pauseReason            String?   @map("pause_reason") @db.VarChar(120)
+  // Horário por dia da semana: [{ dayOfWeek, isOpen, open: "HH:MM", close: "HH:MM" }]
+  hoursJson              String    @map("hours_json") @db.Text
+  deliveryEnabled        Boolean   @default(true) @map("delivery_enabled")
+  pickupEnabled          Boolean   @default(true) @map("pickup_enabled")
+  minOrderCents          Int       @default(0) @map("min_order_cents")
+  freeDeliveryAboveCents Int?      @map("free_delivery_above_cents")
+  // Tempo de separação somado ao tempo da área de entrega
+  preparationMinutes     Int       @default(10) @map("preparation_minutes")
+  acceptCash             Boolean   @default(true) @map("accept_cash")
+  acceptCardOnDelivery   Boolean   @default(true) @map("accept_card_on_delivery")
+  acceptPixOnline        Boolean   @default(true) @map("accept_pix_online")
+  acceptCardOnline       Boolean   @default(true) @map("accept_card_online")
+  // Loja online (Decreto 7.962/2013): razão social e CNPJ visíveis
+  legalName              String?   @map("legal_name") @db.VarChar(150)
+  document               String?   @db.VarChar(20)
+  // Posição da loja no mapa do acompanhamento
+  storeLat               Float?    @map("store_lat")
+  storeLng               Float?    @map("store_lng")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
+
+  @@map("store_settings")
+}
+
+model StoreCategory {
+  id        String   @id @default(uuid())
+  name      String   @db.VarChar(60)
+  slug      String   @unique @db.VarChar(60)
+  // Ícone mostrado quando o produto não tem foto (nome de um ícone conhecido pelo site)
+  icon      String   @default("package") @db.VarChar(30)
+  sortOrder Int      @default(0) @map("sort_order")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  products StoreProduct[]
+
+  @@map("store_categories")
+}
+
+model StoreProduct {
+  id              String    @id @default(uuid())
+  categoryId      String    @map("category_id")
+  name            String    @db.VarChar(100)
+  description     String?   @db.VarChar(500)
+  unitLabel       String?   @map("unit_label") @db.VarChar(40) // Ex.: "Lata 350 ml"
+  priceCents      Int       @map("price_cents")
+  // Preço "por" da promoção: o preço normal aparece riscado como "de"
+  promoPriceCents Int?      @map("promo_price_cents")
+  costCents       Int?      @map("cost_cents")
+  barcode         String?   @db.VarChar(20)
+  stockQty        Int       @default(0) @map("stock_qty")
+  minStock        Int       @default(0) @map("min_stock")
+  // Sem controle de estoque o produto nunca esgota sozinho (ex.: gelo feito na hora)
+  trackStock      Boolean   @default(true) @map("track_stock")
+  maxPerOrder     Int?      @map("max_per_order")
+  isCold          Boolean   @default(false) @map("is_cold")
+  // Bebida alcoólica: só para maiores de 18 e com documento conferido na entrega
+  isAgeRestricted Boolean   @default(false) @map("is_age_restricted")
+  isFeatured      Boolean   @default(false) @map("is_featured")
+  isActive        Boolean   @default(true) @map("is_active")
+  // Cor do cartão quando o produto não tem foto
+  tint            String?   @db.VarChar(20)
+  imageStorageKey String?   @map("image_storage_key") @db.VarChar(255)
+  imageMimeType   String?   @map("image_mime_type") @db.VarChar(60)
+  imageUpdatedAt  DateTime? @map("image_updated_at")
+  sortOrder       Int       @default(0) @map("sort_order")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  category       StoreCategory        @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  orderItems     StoreOrderItem[]
+  stockMovements StoreStockMovement[]
+
+  @@index([categoryId])
+  @@index([isActive])
+  @@map("store_products")
+}
+
+model StoreStockMovement {
+  id            String                 @id @default(uuid())
+  productId     String                 @map("product_id")
+  type          StoreStockMovementType
+  // Positivo entra, negativo sai
+  quantity      Int
+  balanceAfter  Int                    @map("balance_after")
+  unitCostCents Int?                   @map("unit_cost_cents")
+  reason        String?                @db.VarChar(160)
+  orderId       String?                @map("order_id")
+  // Quem lançou (equipe); vazio quando foi o sistema (pedido)
+  userId        String?                @map("user_id")
+  createdAt     DateTime               @default(now()) @map("created_at")
+
+  product StoreProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+  order   StoreOrder?  @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([productId, createdAt])
+  @@index([createdAt])
+  @@map("store_stock_movements")
+}
+
+// Área de entrega por bairro, com taxa e tempo estimado
+model StoreDeliveryZone {
+  id                String   @id @default(uuid())
+  name              String   @db.VarChar(60)
+  // Lista de bairros atendidos (JSON com os nomes)
+  neighborhoodsJson String   @map("neighborhoods_json") @db.Text
+  feeCents          Int      @map("fee_cents")
+  etaMinMinutes     Int      @map("eta_min_minutes")
+  etaMaxMinutes     Int      @map("eta_max_minutes")
+  isActive          Boolean  @default(true) @map("is_active")
+  sortOrder         Int      @default(0) @map("sort_order")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@map("store_delivery_zones")
+}
+
+// Entregador: acessa as entregas por um link próprio (só o hash do código fica no banco)
+model StoreCourier {
+  id        String   @id @default(uuid())
+  name      String   @db.VarChar(80)
+  phone     String?  @db.VarChar(20)
+  vehicle   String?  @db.VarChar(60)
+  isActive  Boolean  @default(true) @map("is_active")
+  tokenHash String   @unique @map("token_hash") @db.VarChar(64)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  orders StoreOrder[]
+
+  @@map("store_couriers")
+}
+
+model StoreOrder {
+  id                String             @id @default(uuid())
+  code              String             @unique @db.VarChar(20) // Ex.: C85-7F3A2C
+  userId            String             @map("user_id")
+  status            StoreOrderStatus   @default(PLACED)
+  fulfillment       StoreFulfillment
+  paymentMethod     StorePaymentMethod @map("payment_method")
+  // Pago: online (Pagar.me) ou recebido na entrega/retirada
+  paidAt            DateTime?          @map("paid_at")
+  changeForCents    Int?               @map("change_for_cents")
+  customerName      String             @map("customer_name") @db.VarChar(120)
+  customerPhone     String?            @map("customer_phone") @db.VarChar(20)
+  // Endereço de entrega no momento do pedido (JSON)
+  addressJson       String?            @map("address_json") @db.Text
+  neighborhood      String?            @db.VarChar(100)
+  zoneName          String?            @map("zone_name") @db.VarChar(60)
+  subtotalCents     Int                @map("subtotal_cents")
+  discountCents     Int                @default(0) @map("discount_cents")
+  deliveryFeeCents  Int                @default(0) @map("delivery_fee_cents")
+  totalCents        Int                @map("total_cents")
+  // Custo dos itens no momento da venda (lucro bruto no painel)
+  costCents         Int                @default(0) @map("cost_cents")
+  couponId          String?            @map("coupon_id")
+  couponCode        String?            @map("coupon_code") @db.VarChar(40)
+  notes             String?            @db.VarChar(300)
+  hasAgeRestricted  Boolean            @default(false) @map("has_age_restricted")
+  ageConfirmedAt    DateTime?          @map("age_confirmed_at")
+  documentCheckedAt DateTime?          @map("document_checked_at")
+  // Código de 4 dígitos que o cliente passa pessoalmente ao entregador
+  deliveryCode      String             @map("delivery_code") @db.VarChar(4)
+  etaMinMinutes     Int                @map("eta_min_minutes")
+  etaMaxMinutes     Int                @map("eta_max_minutes")
+  courierId         String?            @map("courier_id")
+  // Última posição do entregador, só enquanto a entrega está em andamento (apagada ao concluir)
+  courierLat        Float?             @map("courier_lat")
+  courierLng        Float?             @map("courier_lng")
+  courierLocationAt DateTime?          @map("courier_location_at")
+  placedAt          DateTime?          @map("placed_at")
+  acceptedAt        DateTime?          @map("accepted_at")
+  readyAt           DateTime?          @map("ready_at")
+  dispatchedAt      DateTime?          @map("dispatched_at")
+  arrivedAt         DateTime?          @map("arrived_at")
+  deliveredAt       DateTime?          @map("delivered_at")
+  cancelledAt       DateTime?          @map("cancelled_at")
+  cancelReason      String?            @map("cancel_reason") @db.VarChar(160)
+  // CUSTOMER, STORE, COURIER ou SYSTEM
+  cancelledBy       String?            @map("cancelled_by") @db.VarChar(20)
+  rating            Int?
+  ratingComment     String?            @map("rating_comment") @db.VarChar(300)
+  ratedAt           DateTime?          @map("rated_at")
+  createdAt         DateTime           @default(now()) @map("created_at")
+  updatedAt         DateTime           @updatedAt @map("updated_at")
+
+  user           User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
+  courier        StoreCourier?        @relation(fields: [courierId], references: [id], onDelete: SetNull)
+  coupon         Coupon?              @relation(fields: [couponId], references: [id], onDelete: SetNull)
+  items          StoreOrderItem[]
+  events         StoreOrderEvent[]
+  stockMovements StoreStockMovement[]
+  paymentOrder   Order?
+
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
+  @@index([courierId])
+  @@map("store_orders")
+}
+
+model StoreOrderItem {
+  id              String  @id @default(uuid())
+  orderId         String  @map("order_id")
+  productId       String? @map("product_id")
+  name            String  @db.VarChar(100)
+  unitLabel       String? @map("unit_label") @db.VarChar(40)
+  unitPriceCents  Int     @map("unit_price_cents")
+  unitCostCents   Int?    @map("unit_cost_cents")
+  quantity        Int
+  totalCents      Int     @map("total_cents")
+  isAgeRestricted Boolean @default(false) @map("is_age_restricted")
+
+  order   StoreOrder    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product StoreProduct? @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@index([productId])
+  @@map("store_order_items")
+}
+
+// Linha do tempo do pedido (o cliente vê cada etapa com o horário)
+model StoreOrderEvent {
+  id        String            @id @default(uuid())
+  orderId   String            @map("order_id")
+  status    StoreOrderStatus?
+  message   String            @db.VarChar(200)
+  // CUSTOMER, STORE, COURIER ou SYSTEM
+  actor     String            @db.VarChar(20)
+  createdAt DateTime          @default(now()) @map("created_at")
+
+  order StoreOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+  @@map("store_order_events")
 }

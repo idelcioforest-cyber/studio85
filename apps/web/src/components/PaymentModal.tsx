@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { QrCode, CreditCard, Banknote, Paperclip, type LucideIcon } from 'lucide-react';
 import { Modal } from './Modal';
+import { useAuth } from '../context/AuthContext';
 import { api, uploadFile, MAX_RECEIPT_MB, RECEIPT_ACCEPT } from '../lib/api';
 import { adjustmentLabel, centsToInput, formatDateTime, formatPlate, formatPrice, parsePriceInput } from '../lib/format';
 import { Appointment, PaymentMethod, paymentMethodLabels } from '../lib/types';
@@ -24,9 +25,11 @@ export function validateReceipt(file: File | null): string | null {
  * Recebimento na retirada: o carro já vem do agendamento, só falta escolher a forma de pagamento.
  * O valor cobrado vem preenchido com o total e pode ser ajustado na hora (desconto ou acréscimo).
  * Para Pix e cartão pagos fora do sistema, dá para anexar o comprovante (opcional).
+ * Funcionário recebe sempre o valor do atendimento: desconto ou acréscimo só com o dono.
  */
 export function PaymentModal({ appointment, onClose }: { appointment: Appointment | null; onClose: () => void }) {
   const queryClient = useQueryClient();
+  const { isAdmin } = useAuth();
   const [method, setMethod] = useState<PaymentMethod | null>(null);
   const [receipt, setReceipt] = useState<File | null>(null);
   const [receiptError, setReceiptError] = useState<string | null>(null);
@@ -53,8 +56,8 @@ export function PaymentModal({ appointment, onClose }: { appointment: Appointmen
         method: 'POST',
         body: {
           method,
-          amountCents: chargedCents,
-          adjustmentReason: adjustmentCents !== 0 && reason.trim() ? reason.trim() : undefined,
+          amountCents: isAdmin ? chargedCents : undefined,
+          adjustmentReason: isAdmin && adjustmentCents !== 0 && reason.trim() ? reason.trim() : undefined,
         },
       });
       if (receipt && method !== 'CASH') {
@@ -122,6 +125,11 @@ export function PaymentModal({ appointment, onClose }: { appointment: Appointmen
           </div>
         </dl>
 
+        {!isAdmin && (
+          <p className="text-xs text-ink-muted">Receba o total do serviço. Desconto ou outro valor, só com o dono.</p>
+        )}
+
+        {isAdmin && (
         <div>
           <label htmlFor="pay-amount" className="label">Valor cobrado</label>
           <div className="relative">
@@ -159,8 +167,9 @@ export function PaymentModal({ appointment, onClose }: { appointment: Appointmen
             )}
           </p>
         </div>
+        )}
 
-        {chargedCents !== null && adjustmentCents !== 0 && (
+        {isAdmin && chargedCents !== null && adjustmentCents !== 0 && (
           <div>
             <label htmlFor="pay-reason" className="label">
               Motivo <span className="font-normal text-ink-muted">(opcional, só a equipe vê)</span>

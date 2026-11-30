@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { FinanceNav } from '../components/FinanceNav';
+import { useAuth } from '../context/AuthContext';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Search, FileText, Paperclip } from 'lucide-react';
 import { PaymentModal, validateReceipt } from '../components/PaymentModal';
@@ -9,7 +10,8 @@ import { Appointment, PaymentMethod, paymentMethodLabels, statusBadge, statusLab
 
 interface CashSummary {
   date: string;
-  totals: { receivedCents: number; pendingCents: number; discountCents: number; byMethod: Record<PaymentMethod, number> };
+  // Funcionário não recebe os totais (o faturamento fica com o dono)
+  totals: { receivedCents: number; pendingCents: number; discountCents: number; byMethod: Record<PaymentMethod, number> } | null;
   received: Appointment[];
   pending: Appointment[];
 }
@@ -28,6 +30,8 @@ function matches(a: Appointment, term: string): boolean {
 
 export default function AdminFinanceiroPage() {
   const queryClient = useQueryClient();
+  // Funcionário: só o caixa de hoje, sem totais, sem desconto e sem desfazer
+  const { isAdmin } = useAuth();
   const [date, setDate] = useState(todayISO());
   const [tab, setTab] = useState<'pending' | 'received'>('pending');
   const [search, setSearch] = useState('');
@@ -61,17 +65,19 @@ export default function AdminFinanceiroPage() {
 
   return (
     <div className="animate-fadeIn mx-auto max-w-5xl space-y-6">
-      <FinanceNav />
+      {isAdmin && <FinanceNav />}
       <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="eyebrow">Financeiro</p>
+          <p className="eyebrow">{isAdmin ? 'Financeiro' : 'Estética automotiva'}</p>
           <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">Caixa</h1>
           <p className="mt-1 text-sm capitalize text-ink-muted">{formatDateLong(date)}</p>
         </div>
-        <div>
-          <label htmlFor="cash-date" className="label">Dia</label>
-          <input id="cash-date" type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} className="field" />
-        </div>
+        {isAdmin && (
+          <div>
+            <label htmlFor="cash-date" className="label">Dia</label>
+            <input id="cash-date" type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} className="field" />
+          </div>
+        )}
       </header>
 
       {isError && (
@@ -80,6 +86,7 @@ export default function AdminFinanceiroPage() {
         </p>
       )}
 
+      {metrics.length > 0 && (
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         {metrics.map((m) => (
           <div key={m.label} className="card p-4">
@@ -88,6 +95,7 @@ export default function AdminFinanceiroPage() {
           </div>
         ))}
       </dl>
+      )}
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="grid grid-cols-2 gap-1 rounded-xl bg-subtle p-1 sm:inline-grid" role="tablist" aria-label="Lançamentos">
@@ -163,6 +171,7 @@ export default function AdminFinanceiroPage() {
           <p className="card p-10 text-center text-sm text-ink-muted">Nenhum recebimento neste dia.</p>
         ) : (
           <ul className="space-y-3">
+            {!isAdmin && <li className="text-xs text-ink-muted">Lançou errado? Peça ao dono para desfazer o recebimento.</li>}
             {received.map((a) => {
               if (a.payment.status !== 'PAID') return null;
               const paidAt = formatDateTime(a.payment.paidAt);
@@ -185,7 +194,7 @@ export default function AdminFinanceiroPage() {
                   </div>
                   <div className="flex flex-wrap items-start gap-2 border-t border-line pt-3 lg:border-0 lg:pt-0">
                     {a.payment.method !== 'CASH' && <ReceiptActions appointment={a} hasReceipt={a.payment.hasReceipt} />}
-                    {date === todayISO() && (
+                    {isAdmin && date === todayISO() && (
                       <button
                         type="button"
                         disabled={unpay.isPending && unpay.variables === a.id}
