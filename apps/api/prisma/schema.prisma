@@ -156,6 +156,10 @@ model Address {
   state          String   @db.VarChar(2)
   postalCode     String   @map("postal_code") @db.VarChar(10)
   referencePoint String?  @map("reference_point") @db.VarChar(255)
+  // Posição no mapa para a tele por distância; geoKey diz de qual versão do endereço ela é
+  lat            Float?
+  lng            Float?
+  geoKey         String?  @map("geo_key") @db.VarChar(255)
   isDefault      Boolean  @default(false) @map("is_default")
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")
@@ -1175,6 +1179,12 @@ model StoreSettings {
   // Posição da loja no mapa do acompanhamento
   storeLat               Float?    @map("store_lat")
   storeLng               Float?    @map("store_lng")
+  // Tele por distância de rua: faixas [{ upToKm, feeCents }], valor acima da última e distância máxima (null = sem limite)
+  deliveryBandsJson      String    @default("[{\"upToKm\":3,\"feeCents\":500}]") @map("delivery_bands_json") @db.VarChar(500)
+  deliveryBeyondFeeCents Int       @default(900) @map("delivery_beyond_fee_cents")
+  deliveryMaxKm          Float?    @map("delivery_max_km")
+  // Desligado: a vitrine fica aberta, mas ninguém finaliza pedido ainda
+  ordersEnabled          Boolean   @default(false) @map("orders_enabled")
   createdAt              DateTime  @default(now()) @map("created_at")
   updatedAt              DateTime  @updatedAt @map("updated_at")
 
@@ -1310,6 +1320,8 @@ model StoreOrder {
   subtotalCents     Int                @map("subtotal_cents")
   discountCents     Int                @default(0) @map("discount_cents")
   deliveryFeeCents  Int                @default(0) @map("delivery_fee_cents")
+  // Distância de rua da loja até o endereço, quando é entrega
+  deliveryDistanceM Int?               @map("delivery_distance_m")
   totalCents        Int                @map("total_cents")
   // Custo dos itens no momento da venda (lucro bruto no painel)
   costCents         Int                @default(0) @map("cost_cents")

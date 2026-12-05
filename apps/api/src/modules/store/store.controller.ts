@@ -21,6 +21,7 @@ import {
   StoreQuoteSchema,
   StoreRatingInput,
   StoreRatingSchema,
+  formatKm,
 } from '@autowash/shared';
 import { Public } from '../../common/decorators/public.decorator';
 import { CurrentUser, AuthenticatedUser } from '../../common/decorators/current-user.decorator';
@@ -48,27 +49,20 @@ export class StoreController {
   @ApiOperation({ summary: 'Situação da loja (aberta, horário, taxas) para a vitrine' })
   async info() {
     const s = await this.config.settings();
-    const zones = (await this.config.zones()).filter((z) => z.isActive);
     return {
       storeName: s.storeName,
       tagline: s.tagline,
       state: this.config.openState(s),
+      // Desligado: a vitrine fica aberta, mas o pedido ainda não pode ser finalizado
+      ordersEnabled: s.ordersEnabled,
       hours: this.config.hoursOf(s),
       deliveryEnabled: s.deliveryEnabled,
       pickupEnabled: s.pickupEnabled,
       minOrderCents: s.minOrderCents,
       freeDeliveryAboveCents: s.freeDeliveryAboveCents,
       preparationMinutes: s.preparationMinutes,
-      // Faixa de taxa e tempo para o topo da vitrine
-      delivery: zones.length
-        ? {
-            minFeeCents: Math.min(...zones.map((z) => z.feeCents)),
-            maxFeeCents: Math.max(...zones.map((z) => z.feeCents)),
-            etaMinMinutes: s.preparationMinutes + Math.min(...zones.map((z) => z.etaMinMinutes)),
-            etaMaxMinutes: s.preparationMinutes + Math.max(...zones.map((z) => z.etaMaxMinutes)),
-            neighborhoods: zones.flatMap((z) => z.neighborhoods).sort((a, b) => a.localeCompare(b, 'pt-BR')),
-          }
-        : null,
+      // Valores da tele por distância e um tempo geral para o topo da vitrine
+      delivery: s.deliveryEnabled ? this.config.deliverySummary(s) : null,
       payments: {
         cash: s.acceptCash,
         cardOnDelivery: s.acceptCardOnDelivery,
@@ -104,16 +98,27 @@ export class StoreController {
   @Get('store/cep/:cep')
   async cep(@Param('cep') cep: string) {
     const info = await this.config.lookupCep(cep);
-    if (!info) return { found: false, served: false, zone: null, address: null };
-    const zone = await this.config.zoneFor(info.neighborhood);
+    if (!info) return { found: false, located: false, served: false, distanceKm: null, maxKm: null, zone: null, address: null };
     const s = await this.config.settings();
+    // Distância de rua da loja até o trecho do CEP (o valor certo sai pelo endereço completo, na sacola)
+    const point = await this.config.locateCep(info.postalCode, info);
+    const quote = point && s.deliveryEnabled ? await this.config.deliveryQuoteFor(point, s) : null;
     return {
       found: true,
-      served: Boolean(zone) && s.deliveryEnabled,
+      located: Boolean(point),
+      served: Boolean(quote?.served),
+      distanceKm: quote?.distanceKm ?? null,
+      maxKm: this.config.deliveryPricing(s).maxKm,
       address: { postalCode: info.postalCode, street: info.street, neighborhood: info.neighborhood, city: info.city, state: info.state },
-      zone: zone
-        ? { name: zone.name, feeCents: zone.feeCents, etaMinMinutes: s.preparationMinutes + zone.etaMinMinutes, etaMaxMinutes: s.preparationMinutes + zone.etaMaxMinutes }
-        : null,
+      zone:
+        quote?.served && quote.feeCents != null
+          ? {
+              name: formatKm(quote.distanceKm),
+              feeCents: quote.feeCents,
+              etaMinMinutes: s.preparationMinutes + quote.travelMinMinutes,
+              etaMaxMinutes: s.preparationMinutes + quote.travelMaxMinutes,
+            }
+          : null,
     };
   }
 

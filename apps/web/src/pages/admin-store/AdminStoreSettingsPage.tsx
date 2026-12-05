@@ -9,6 +9,7 @@ interface Settings {
   storeName: string;
   tagline: string | null;
   isOpen: boolean;
+  ordersEnabled: boolean;
   pausedUntil: string | null;
   hours: StoreDayHours[];
   deliveryEnabled: boolean;
@@ -111,6 +112,12 @@ export default function AdminStoreSettingsPage() {
           </Field>
         </div>
         <Check checked={f.isOpen} onChange={(v) => set('isOpen', v)} label="Loja ligada" hint="Desligada, a vitrine mostra “fechada” e ninguém consegue pedir (para férias, por exemplo)." />
+        <Check
+          checked={f.ordersEnabled}
+          onChange={(v) => set('ordersEnabled', v)}
+          label="Receber pedidos pelo app"
+          hint="Desligado, a vitrine fica aberta e o cliente monta a sacola, mas ainda não consegue finalizar. Ligue quando os produtos estiverem cadastrados."
+        />
       </Section>
 
       <Section title="Horário de funcionamento" subtitle="Horário que passa da meia-noite também vale (ex.: 18:00 às 02:00).">
@@ -180,7 +187,10 @@ export default function AdminStoreSettingsPage() {
         </div>
       </Section>
 
-      <Section title="Posição da loja no mapa" subtitle="Usada no mapa do acompanhamento. O jeito mais fácil: abra esta tela no celular dentro da loja e toque em “Usar minha localização”.">
+      <Section
+        title="Posição da loja no mapa"
+        subtitle="Usada no cálculo da tele por distância e no mapa do acompanhamento. Sem posição marcada, vale a Rua Amapá, 16. O jeito mais fácil: abra esta tela no celular dentro da loja e toque em “Usar minha localização”."
+      >
         <div className="flex flex-wrap items-end gap-3">
           <Field id="s-lat" label="Latitude">
             <input id="s-lat" inputMode="decimal" value={f.storeLat ?? ''} onChange={(e) => set('storeLat', e.target.value ? Number(e.target.value) : null)} className="field w-40 font-mono" />

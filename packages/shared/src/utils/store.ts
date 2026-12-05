@@ -76,6 +76,39 @@ export function effectiveStorePrice(product: { priceCents: number; promoPriceCen
     : product.priceCents;
 }
 
+// ---------------------------------------------------------------- tele por distância
+
+/** Posição do Studio 85 (Rua Amapá, 16 · Cavalhada), usada enquanto o dono não marca a posição exata em Ajustes */
+export const DEFAULT_STORE_LOCATION = { lat: -30.10705, lng: -51.22195 } as const;
+
+/** Faixa da tele: até tantos km (de rua) custa tanto */
+export interface DeliveryBand {
+  upToKm: number;
+  feeCents: number;
+}
+
+/** Valores da tele: faixas, valor acima da última faixa e distância máxima (null = sem limite) */
+export interface DeliveryPricing {
+  bands: DeliveryBand[];
+  beyondFeeCents: number;
+  maxKm: number | null;
+}
+
+export const DEFAULT_DELIVERY_PRICING: DeliveryPricing = { bands: [{ upToKm: 3, feeCents: 500 }], beyondFeeCents: 900, maxKm: null };
+
+/** Valor da tele para a distância de rua em km; null quando passa da distância máxima */
+export function deliveryFeeForDistance(distanceKm: number, pricing: DeliveryPricing): number | null {
+  if (pricing.maxKm != null && distanceKm > pricing.maxKm) return null;
+  const band = [...pricing.bands].sort((a, b) => a.upToKm - b.upToKm).find((b) => distanceKm <= b.upToKm);
+  return band ? band.feeCents : pricing.beyondFeeCents;
+}
+
+/** "800 m", "3 km", "3,4 km" */
+export function formatKm(km: number): string {
+  if (km < 1) return `${Math.max(100, Math.round((km * 1000) / 100) * 100)} m`;
+  return `${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 }).format(Math.round(km * 10) / 10)} km`;
+}
+
 /** Nome de bairro para comparação: sem acento, minúsculo e sem espaços sobrando */
 export function normalizeNeighborhood(name: string): string {
   return name

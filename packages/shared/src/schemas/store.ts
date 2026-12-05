@@ -131,20 +131,27 @@ export const StoreStockMovementSchema = z
   .refine((m) => m.type !== 'LOSS' || Boolean(m.reason), { message: 'Diga o motivo da perda', path: ['reason'] });
 export type StoreStockMovementInput = z.infer<typeof StoreStockMovementSchema>;
 
-export const StoreZoneSchema = z
+const km = (label: string) => z.number({ error: `Informe ${label}` }).min(0.5, `${label}: mínimo de 0,5 km`).max(50, `${label}: máximo de 50 km`);
+
+/** Tele por distância de rua: faixas (até X km = R$), valor acima da última faixa e distância máxima opcional */
+export const StoreDeliveryPricingSchema = z
   .object({
-    name: z.string().trim().min(2, 'Dê um nome para a área').max(60),
-    neighborhoods: z
-      .array(z.string().trim().min(2).max(80))
-      .min(1, 'Informe pelo menos um bairro')
-      .max(80, 'Bairros demais numa área só'),
-    feeCents: cents('a taxa'),
-    etaMinMinutes: z.number().int().min(5, 'Mínimo de 5 minutos').max(240),
-    etaMaxMinutes: z.number().int().min(5).max(300),
-    isActive: z.boolean().default(true),
+    bands: z
+      .array(z.object({ upToKm: km('a distância da faixa'), feeCents: cents('o valor da faixa') }))
+      .min(1, 'Informe pelo menos uma faixa')
+      .max(5, 'No máximo 5 faixas'),
+    beyondFeeCents: cents('o valor acima da última faixa'),
+    maxKm: km('a distância máxima').optional().nullable(),
   })
-  .refine((z0) => z0.etaMaxMinutes >= z0.etaMinMinutes, { message: 'O tempo máximo precisa ser maior que o mínimo', path: ['etaMaxMinutes'] });
-export type StoreZoneInput = z.infer<typeof StoreZoneSchema>;
+  .refine((p) => p.bands.every((b, i) => i === 0 || b.upToKm > p.bands[i - 1].upToKm), {
+    message: 'Coloque as faixas em ordem, da menor para a maior distância',
+    path: ['bands'],
+  })
+  .refine((p) => p.maxKm == null || p.maxKm > p.bands[p.bands.length - 1].upToKm, {
+    message: 'A distância máxima precisa ser maior que a última faixa',
+    path: ['maxKm'],
+  });
+export type StoreDeliveryPricingInput = z.infer<typeof StoreDeliveryPricingSchema>;
 
 export const StoreCourierSchema = z.object({
   name: z.string().trim().min(2, 'Informe o nome do entregador').max(80),
@@ -173,6 +180,8 @@ export const StoreSettingsSchema = z.object({
   storeName: z.string().trim().min(2).max(80),
   tagline: optionalText(160),
   isOpen: z.boolean(),
+  // Desligado: a vitrine fica aberta (o cliente vê e monta a sacola), mas ninguém finaliza pedido ainda
+  ordersEnabled: z.boolean().optional(),
   hours: z.array(StoreDayHoursSchema).length(7, 'Informe os 7 dias da semana'),
   deliveryEnabled: z.boolean(),
   pickupEnabled: z.boolean(),

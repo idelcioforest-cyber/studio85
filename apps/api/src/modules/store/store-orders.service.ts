@@ -19,6 +19,7 @@ import {
   StoreRatingInput,
   ageOn,
   effectiveStorePrice,
+  formatKm,
   isOnlineStorePayment,
   storeStatusLabel,
   STORE_TIMEZONE,
@@ -142,17 +143,29 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
     // Entrega ou retirada
     let deliveryFeeCents = 0;
     let zone: { name: string; etaMinMinutes: number; etaMaxMinutes: number } | null = null;
+    let distanceM: number | null = null;
     let address: Prisma.AddressGetPayload<object> | null = null;
     if (input.fulfillment === 'DELIVERY') {
       if (!settings.deliveryEnabled) issues.push({ code: 'NO_DELIVERY', message: 'A entrega está desligada agora. Escolha retirar na loja.' });
       if (input.addressId) address = await this.prisma.address.findFirst({ where: { id: input.addressId, userId } });
       if (!address) issues.push({ code: 'ADDRESS_REQUIRED', message: 'Escolha o endereço de entrega.' });
       else {
-        const found = await this.config.zoneFor(address.neighborhood);
-        if (!found) issues.push({ code: 'OUT_OF_AREA', message: `Ainda não entregamos no bairro ${address.neighborhood}. Você pode retirar na loja.` });
-        else {
-          zone = { name: found.name, etaMinMinutes: found.etaMinMinutes, etaMaxMinutes: found.etaMaxMinutes };
-          deliveryFeeCents = found.feeCents;
+        // Tele pela distância de rua da loja até o endereço
+        const point = await this.config.locateAddress(address);
+        if (!point) {
+          issues.push({ code: 'ADDRESS_NOT_FOUND', message: 'Não encontramos esse endereço no mapa. Confira a rua, o número e o CEP, ou retire na loja.' });
+        } else {
+          const tele = await this.config.deliveryQuoteFor(point, settings);
+          distanceM = tele.distanceM;
+          if (!tele.served || tele.feeCents == null) {
+            issues.push({
+              code: 'OUT_OF_AREA',
+              message: `Seu endereço fica a ${formatKm(tele.distanceKm)} da loja e a tele vai até ${formatKm(tele.maxKm ?? 0)}. Você pode retirar na loja.`,
+            });
+          } else {
+            zone = { name: formatKm(tele.distanceKm), etaMinMinutes: tele.travelMinMinutes, etaMaxMinutes: tele.travelMaxMinutes };
+            deliveryFeeCents = tele.feeCents;
+          }
         }
       }
     } else if (!settings.pickupEnabled) {
@@ -177,6 +190,9 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
 
     if (subtotalCents > 0 && subtotalCents < settings.minOrderCents) {
       issues.push({ code: 'MIN_ORDER', message: `O pedido mínimo é de ${money(settings.minOrderCents)}. Faltam ${money(settings.minOrderCents - subtotalCents)}.` });
+    }
+    if (!settings.ordersEnabled) {
+      issues.push({ code: 'ORDERS_DISABLED', message: 'A conveniência ainda não está recebendo pedidos pelo app. Já dá para montar a sacola: logo liberamos!' });
     }
     if (!state.open) {
       const when = state.opensLabel ? ` Abrimos ${state.opensLabel}.` : '';
@@ -209,6 +225,8 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
       missingForFreeDeliveryCents: freeDeliveryAboveCents != null && !freeByValue && zoneFee > 0 ? freeDeliveryAboveCents - subtotalCents : null,
       coupon,
       zone,
+      distanceM,
+      distanceKm: distanceM != null ? Math.round(distanceM / 100) / 10 : null,
       fulfillment: input.fulfillment,
       etaMinMinutes,
       etaMaxMinutes,
@@ -321,6 +339,7 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
             subtotalCents: quote.subtotalCents,
             discountCents: quote.discountCents,
             deliveryFeeCents: quote.deliveryFeeCents,
+            deliveryDistanceM: quote.fulfillment === 'DELIVERY' ? quote.distanceM : null,
             totalCents: quote.totalCents,
             costCents: quote.lines.reduce((sum, l) => sum + (l.costCents ?? 0) * l.quantity, 0),
             couponId: quote.coupon?.valid ? quote.coupon.couponId : null,
@@ -733,6 +752,7 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
       subtotalCents: o.subtotalCents,
       discountCents: o.discountCents,
       deliveryFeeCents: o.deliveryFeeCents,
+      deliveryDistanceKm: o.deliveryDistanceM != null ? Math.round(o.deliveryDistanceM / 100) / 10 : null,
       totalCents: o.totalCents,
       couponCode: o.couponCode,
       notes: o.notes,
@@ -781,6 +801,7 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
       subtotalCents: o.subtotalCents,
       discountCents: o.discountCents,
       deliveryFeeCents: o.deliveryFeeCents,
+      deliveryDistanceKm: o.deliveryDistanceM != null ? Math.round(o.deliveryDistanceM / 100) / 10 : null,
       totalCents: o.totalCents,
       costCents: o.costCents,
       couponCode: o.couponCode,

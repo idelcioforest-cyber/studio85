@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, AlertTriangle, Loader2 } from 'lucide-react';
+import { formatKm } from '@autowash/shared';
 import { api } from '../../lib/api';
 import { formatPrice } from '../../lib/format';
 import { minutesRange } from '../../lib/store';
@@ -8,7 +9,10 @@ import { Address } from '../../lib/types';
 
 interface CepResult {
   found: boolean;
+  located: boolean;
   served: boolean;
+  distanceKm: number | null;
+  maxKm: number | null;
   address: { postalCode: string; street: string | null; neighborhood: string | null; city: string | null; state: string | null } | null;
   zone: { name: string; feeCents: number; etaMinMinutes: number; etaMaxMinutes: number } | null;
 }
@@ -112,13 +116,16 @@ export function AddressForm({ onSaved, onCancel }: { onSaved: (address: Address)
         {cep?.found && cep.served && cep.zone && (
           <p className="flex items-start gap-1.5 text-success">
             <CheckCircle2 className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" />
-            Entregamos aqui: {formatPrice(cep.zone.feeCents)} · {minutesRange(cep.zone.etaMinMinutes, cep.zone.etaMaxMinutes)}
+            Entregamos aqui: {cep.zone.name} da loja, tele de {formatPrice(cep.zone.feeCents)} · {minutesRange(cep.zone.etaMinMinutes, cep.zone.etaMaxMinutes)}. O valor exato sai pelo número da casa.
           </p>
         )}
-        {cep?.found && !cep.served && (
+        {cep?.found && cep.located && !cep.served && (
           <p className="flex items-start gap-1.5 text-warning">
             <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" />
-            Ainda não entregamos em {cep.address?.neighborhood || 'esse bairro'}. Você pode salvar e retirar na loja.
+            {cep.distanceKm != null && cep.maxKm != null
+              ? `Fica a ${formatKm(cep.distanceKm)} da loja e a tele vai até ${formatKm(cep.maxKm)}.`
+              : 'A entrega está desligada agora.'}{' '}
+            Você pode salvar e retirar na loja.
           </p>
         )}
         {cep && !cep.found && <p className="text-danger">CEP não encontrado. Confira ou preencha o endereço abaixo.</p>}

@@ -1,19 +1,24 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { StoreSettings } from '@prisma/client';
+import { Address, StoreSettings } from '@prisma/client';
 import * as crypto from 'crypto';
 import {
+  DEFAULT_DELIVERY_PRICING,
   DEFAULT_STORE_HOURS,
+  DEFAULT_STORE_LOCATION,
+  DeliveryBand,
+  DeliveryPricing,
   StoreCourierInput,
   StoreDayHours,
+  StoreDeliveryPricingInput,
   StorePauseInput,
   StoreSettingsInput,
-  StoreZoneInput,
-  normalizeNeighborhood,
+  deliveryFeeForDistance,
   storeOpenState,
   STORE_TIMEZONE,
 } from '@autowash/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import { zonedTimeToUtc, toZonedDateString, addDays } from '../../common/utils/timezone.util';
+import { GeoPoint, StoreGeoService, addressGeoKey } from './store-geo.service';
 
 export interface CepInfo {
   postalCode: string;
@@ -27,17 +32,32 @@ export interface CepInfo {
 
 const CEP_CACHE_MAX = 500;
 
+/** Tele calculada para um ponto: distância de rua, valor e tempo de trajeto (sem a separação) */
+export interface DeliveryQuote {
+  distanceM: number;
+  distanceKm: number;
+  served: boolean;
+  feeCents: number | null;
+  travelMinMinutes: number;
+  travelMaxMinutes: number;
+  maxKm: number | null;
+  estimated: boolean;
+}
+
 export const hashCourierToken = (token: string) => crypto.createHash('sha256').update(token).digest('hex');
 
 /**
- * Configuração da conveniência: horário, pausa, áreas de entrega por bairro, entregadores e CEP.
+ * Configuração da conveniência: horário, pausa, tele por distância, entregadores e CEP.
  */
 @Injectable()
 export class StoreConfigService {
   private readonly logger = new Logger(StoreConfigService.name);
   private readonly cepCache = new Map<string, CepInfo | null>();
 
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private geo: StoreGeoService,
+  ) {}
 
   /** Configuração da loja (criada com o padrão na primeira vez) */
   async settings(): Promise<StoreSettings> {
@@ -72,6 +92,7 @@ export class StoreConfigService {
       storeName: s.storeName,
       tagline: s.tagline,
       isOpen: s.isOpen,
+      ordersEnabled: s.ordersEnabled,
       pausedUntil: s.pausedUntil,
       hours: this.hoursOf(s),
       deliveryEnabled: s.deliveryEnabled,
@@ -104,6 +125,7 @@ export class StoreConfigService {
         storeName: input.storeName,
         tagline: input.tagline,
         isOpen: input.isOpen,
+        ...(input.ordersEnabled != null ? { ordersEnabled: input.ordersEnabled } : {}),
         hoursJson: JSON.stringify(hours),
         deliveryEnabled: input.deliveryEnabled,
         pickupEnabled: input.pickupEnabled,
@@ -145,60 +167,92 @@ export class StoreConfigService {
    * Posição da loja no mapa (definida pelo dono em Ajustes). O CEP não serve: para muitos CEPs o
    * serviço devolve o centro da cidade, o que colocaria a loja no lugar errado.
    */
-  async storeLocation(): Promise<{ lat: number; lng: number } | null> {
-    const s = await this.settings();
-    return s.storeLat != null && s.storeLng != null ? { lat: s.storeLat, lng: s.storeLng } : null;
+  async storeLocation(): Promise<GeoPoint> {
+    return this.storePoint(await this.settings());
   }
 
-  // ---------------------------------------------------------------- áreas de entrega
-
-  async zones() {
-    const zones = await this.prisma.storeDeliveryZone.findMany({ orderBy: [{ sortOrder: 'asc' }, { feeCents: 'asc' }] });
-    return zones.map((z) => this.zoneDto(z));
+  /** Posição marcada pelo dono, ou a da Rua Amapá, 16 enquanto ele não marca */
+  storePoint(s: StoreSettings): GeoPoint {
+    return s.storeLat != null && s.storeLng != null ? { lat: s.storeLat, lng: s.storeLng } : { ...DEFAULT_STORE_LOCATION };
   }
 
-  zoneDto(z: { id: string; name: string; neighborhoodsJson: string; feeCents: number; etaMinMinutes: number; etaMaxMinutes: number; isActive: boolean }) {
-    let neighborhoods: string[] = [];
+  // ---------------------------------------------------------------- tele por distância
+
+  /** Valores da tele (faixas, acima da última e distância máxima) */
+  deliveryPricing(s: StoreSettings): DeliveryPricing {
+    let bands: DeliveryBand[] = [];
     try {
-      neighborhoods = JSON.parse(z.neighborhoodsJson);
+      const parsed = JSON.parse(s.deliveryBandsJson) as DeliveryBand[];
+      bands = Array.isArray(parsed) ? parsed.filter((b) => Number.isFinite(b?.upToKm) && Number.isInteger(b?.feeCents)) : [];
     } catch {
-      neighborhoods = [];
+      bands = [];
     }
-    return { id: z.id, name: z.name, neighborhoods, feeCents: z.feeCents, etaMinMinutes: z.etaMinMinutes, etaMaxMinutes: z.etaMaxMinutes, isActive: z.isActive };
+    if (!bands.length) bands = DEFAULT_DELIVERY_PRICING.bands;
+    return { bands: bands.sort((a, b) => a.upToKm - b.upToKm), beyondFeeCents: s.deliveryBeyondFeeCents, maxKm: s.deliveryMaxKm };
   }
 
-  /** Área que atende o bairro (a mais barata, se o bairro estiver em mais de uma) */
-  async zoneFor(neighborhood: string | null | undefined) {
-    if (!neighborhood) return null;
-    const key = normalizeNeighborhood(neighborhood);
-    const zones = (await this.zones()).filter((z) => z.isActive);
-    return zones.find((z) => z.neighborhoods.some((n) => normalizeNeighborhood(n) === key)) ?? null;
+  async adminDeliveryPricing() {
+    const s = await this.settings();
+    return { ...this.deliveryPricing(s), storeLocation: this.storePoint(s), storeLocationIsDefault: s.storeLat == null || s.storeLng == null };
   }
 
-  async saveZone(id: string | null, input: StoreZoneInput) {
-    const neighborhoods = [...new Map(input.neighborhoods.map((n) => [normalizeNeighborhood(n), n.trim()])).values()];
-    const data = {
-      name: input.name,
-      neighborhoodsJson: JSON.stringify(neighborhoods),
-      feeCents: input.feeCents,
-      etaMinMinutes: input.etaMinMinutes,
-      etaMaxMinutes: input.etaMaxMinutes,
-      isActive: input.isActive,
+  async updateDeliveryPricing(input: StoreDeliveryPricingInput) {
+    const s = await this.settings();
+    await this.prisma.storeSettings.update({
+      where: { id: s.id },
+      data: { deliveryBandsJson: JSON.stringify(input.bands), deliveryBeyondFeeCents: input.beyondFeeCents, deliveryMaxKm: input.maxKm ?? null },
+    });
+    return { success: true, message: 'Valores da tele salvos.', pricing: await this.adminDeliveryPricing() };
+  }
+
+  /** Tele até um ponto: distância de rua a partir da loja, valor pela faixa e tempo de trajeto */
+  async deliveryQuoteFor(point: GeoPoint, settings?: StoreSettings): Promise<DeliveryQuote> {
+    const s = settings ?? (await this.settings());
+    const pricing = this.deliveryPricing(s);
+    const route = await this.geo.route(this.storePoint(s), point);
+    const distanceKm = Math.round(route.distanceM / 100) / 10;
+    const feeCents = deliveryFeeForDistance(route.distanceM / 1000, pricing);
+    const travelMinMinutes = Math.max(5, Math.ceil(route.durationS / 60));
+    return {
+      distanceM: route.distanceM,
+      distanceKm,
+      served: feeCents != null,
+      feeCents,
+      travelMinMinutes,
+      travelMaxMinutes: travelMinMinutes + 15,
+      maxKm: pricing.maxKm,
+      estimated: route.estimated,
     };
-    if (id) {
-      const exists = await this.prisma.storeDeliveryZone.findUnique({ where: { id } });
-      if (!exists) throw new NotFoundException('Área de entrega não encontrada.');
-      return this.zoneDto(await this.prisma.storeDeliveryZone.update({ where: { id }, data }));
-    }
-    const count = await this.prisma.storeDeliveryZone.count();
-    return this.zoneDto(await this.prisma.storeDeliveryZone.create({ data: { ...data, sortOrder: count } }));
   }
 
-  async deleteZone(id: string) {
-    const exists = await this.prisma.storeDeliveryZone.findUnique({ where: { id } });
-    if (!exists) throw new NotFoundException('Área de entrega não encontrada.');
-    await this.prisma.storeDeliveryZone.delete({ where: { id } });
-    return { success: true };
+  /** Resumo para a vitrine: faixa de valores e um tempo geral (o tempo certo sai pelo endereço) */
+  deliverySummary(s: StoreSettings) {
+    const pricing = this.deliveryPricing(s);
+    const fees = [...pricing.bands.map((b) => b.feeCents), pricing.beyondFeeCents];
+    return {
+      minFeeCents: Math.min(...fees),
+      maxFeeCents: Math.max(...fees),
+      etaMinMinutes: s.preparationMinutes + 5,
+      etaMaxMinutes: s.preparationMinutes + 30,
+      bands: pricing.bands,
+      beyondFeeCents: pricing.beyondFeeCents,
+      maxKm: pricing.maxKm,
+    };
+  }
+
+  /** Posição do endereço de entrega, guardada no próprio endereço até ele mudar */
+  async locateAddress(address: Address): Promise<GeoPoint | null> {
+    const key = addressGeoKey(address);
+    if (address.geoKey === key && address.lat != null && address.lng != null) return { lat: address.lat, lng: address.lng };
+    const found = await this.geo.locateAddress(address);
+    if (!found) return null;
+    await this.prisma.address.update({ where: { id: address.id }, data: { lat: found.lat, lng: found.lng, geoKey: key } }).catch(() => undefined);
+    return { lat: found.lat, lng: found.lng };
+  }
+
+  /** Posição do CEP (para o "entregamos no seu CEP?" da vitrine) */
+  async locateCep(cep: string, known?: { lat: number | null; lng: number | null }): Promise<GeoPoint | null> {
+    return (await this.geo.locateCep(cep)) ?? (known?.lat != null && known?.lng != null ? { lat: known.lat, lng: known.lng } : null);
   }
 
   // ---------------------------------------------------------------- entregadores

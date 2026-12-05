@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { StoreFulfillment, StorePaymentMethod, storePaymentLabels } from '@autowash/shared';
 import { api } from '../lib/api';
-import { formatPrice } from '../lib/format';
+import { formatPrice, shopDateISO } from '../lib/format';
 import { useAuth } from '../context/AuthContext';
 import { useMyAddresses } from '../lib/queries';
 import { Address } from '../lib/types';
@@ -147,7 +147,9 @@ export default function StoreCartPage() {
   // Sem login: mostra a sacola pelo catálogo e pede para entrar
   const guestSubtotal = cart.reduce((sum, i) => sum + (byId.get(i.productId)?.priceCents ?? 0) * i.quantity, 0);
   const lines = quote?.lines ?? [];
-  const blocking = quote?.issues.filter((i) => i.code !== 'ITEMS_CHANGED') ?? [];
+  // Vitrine aberta sem pedidos: o aviso fica no lugar do botão, não na lista
+  const ordersOff = Boolean(info && !info.ordersEnabled);
+  const blocking = quote?.issues.filter((i) => i.code !== 'ITEMS_CHANGED' && i.code !== 'ORDERS_DISABLED') ?? [];
   const itemsChanged = quote?.issues.some((i) => i.code === 'ITEMS_CHANGED');
   const ageOk = !quote?.hasAgeRestricted || (ageConfirmed && (!quote.needsBirthDate || /^\d{4}-\d{2}-\d{2}$/.test(birthDate)));
   const changeOk = payment !== 'CASH' || needsChange === false || (needsChange === true && changeCents > (quote?.totalCents ?? 0));
@@ -255,7 +257,11 @@ export default function StoreCartPage() {
 
           {!isLoggedIn ? (
             <section className="card space-y-3 p-5 text-center">
-              <p className="text-sm text-ink">Entre na sua conta para ver a taxa de entrega, escolher o pagamento e finalizar o pedido.</p>
+              <p className="text-sm text-ink">
+                {ordersOff
+                  ? 'Entre na sua conta para ver a taxa de entrega do seu endereço.'
+                  : 'Entre na sua conta para ver a taxa de entrega, escolher o pagamento e finalizar o pedido.'}
+              </p>
               {info && (
                 <div className="mx-auto max-w-md rounded-xl bg-subtle p-3 text-left">
                   <p className="mb-2 text-xs font-bold uppercase tracking-wider text-ink-muted">Formas de pagamento</p>
@@ -490,7 +496,7 @@ export default function StoreCartPage() {
                       <label htmlFor="birth-date" className="label">
                         Sua data de nascimento
                       </label>
-                      <input id="birth-date" type="date" value={birthDate} onChange={(e) => setBirthDate(e.target.value)} className="field" max={new Date().toISOString().slice(0, 10)} />
+                      <input id="birth-date" type="date" value={birthDate} onChange={(e) => setBirthDate(e.target.value)} className="field" max={shopDateISO(new Date().toISOString())} />
                     </div>
                   )}
                   <label className="flex items-start gap-2.5 text-sm text-ink">
@@ -608,7 +614,14 @@ export default function StoreCartPage() {
             </p>
           )}
 
-          {isLoggedIn ? (
+          {ordersOff ? (
+            <div className="space-y-1.5 text-center" role="status">
+              <button type="button" disabled className="btn-primary w-full py-3 text-base">
+                Pedidos pelo app em breve
+              </button>
+              <p className="text-xs text-ink-muted">A vitrine já está aberta. Monte a sacola à vontade: logo liberamos os pedidos por aqui.</p>
+            </div>
+          ) : isLoggedIn ? (
             <>
               <button type="button" disabled={!canPlace} onClick={() => placeOrder.mutate()} className="btn-primary w-full py-3 text-base">
                 {placeOrder.isPending

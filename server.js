@@ -7,6 +7,9 @@
  * 3. No primeiro boot (banco sem configurações), roda o seed com serviços, horários, termos e o admin.
  * 4. Sobe a API, que também serve o site já compilado (apps/web/dist).
  */
+// Horário de Brasília em tudo (a hospedagem roda em UTC). Vale também para as migrações e o seed.
+process.env.TZ = 'America/Sao_Paulo';
+
 const { execFileSync } = require('node:child_process');
 const { existsSync } = require('node:fs');
 const os = require('node:os');

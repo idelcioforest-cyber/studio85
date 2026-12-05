@@ -27,13 +27,23 @@ export interface StoreInfo {
   storeName: string;
   tagline: string | null;
   state: StoreOpenState;
+  /** Desligado: a vitrine fica aberta, mas o pedido ainda não pode ser finalizado */
+  ordersEnabled: boolean;
   hours: StoreDayHours[];
   deliveryEnabled: boolean;
   pickupEnabled: boolean;
   minOrderCents: number;
   freeDeliveryAboveCents: number | null;
   preparationMinutes: number;
-  delivery: { minFeeCents: number; maxFeeCents: number; etaMinMinutes: number; etaMaxMinutes: number; neighborhoods: string[] } | null;
+  delivery: {
+    minFeeCents: number;
+    maxFeeCents: number;
+    etaMinMinutes: number;
+    etaMaxMinutes: number;
+    bands: { upToKm: number; feeCents: number }[];
+    beyondFeeCents: number;
+    maxKm: number | null;
+  } | null;
   payments: { cash: boolean; cardOnDelivery: boolean; pixOnline: boolean; cardOnline: boolean };
   legalName: string | null;
   document: string | null;

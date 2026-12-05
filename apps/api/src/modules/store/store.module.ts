@@ -10,6 +10,7 @@ import { StorePaymentsService } from './store-payments.service';
 import { StoreNotifyService } from './store-notify.service';
 import { StoreDashboardService } from './store-dashboard.service';
 import { StoreCouponsService } from './store-coupons.service';
+import { StoreGeoService } from './store-geo.service';
 
 /** Conveniência: loja com tele-entrega, separada da lavagem (usa o mesmo Pagar.me e o mesmo WhatsApp) */
 @Module({
@@ -23,6 +24,7 @@ import { StoreCouponsService } from './store-coupons.service';
     StoreNotifyService,
     StoreDashboardService,
     StoreCouponsService,
+    StoreGeoService,
   ],
 })
 export class StoreModule {}

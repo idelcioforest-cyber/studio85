@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Search, MapPin, Bike, Store as StoreIcon, Tag, Flame, Clock, X, CheckCircle2, AlertTriangle, ClipboardList, ShoppingBag, CalendarDays } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
+import { formatKm } from '@autowash/shared';
 import { api } from '../lib/api';
 import { formatPrice } from '../lib/format';
 import { useAuth } from '../context/AuthContext';
@@ -10,7 +11,11 @@ import { CartBar, ProductCard, StoreStatusPill, useAddToCart } from '../componen
 
 interface CepCheck {
   found: boolean;
+  /** false quando o CEP existe, mas o mapa não deu a posição agora */
+  located: boolean;
   served: boolean;
+  distanceKm: number | null;
+  maxKm: number | null;
   address: { neighborhood: string | null; city: string | null } | null;
   zone: { name: string; feeCents: number; etaMinMinutes: number; etaMaxMinutes: number } | null;
 }
@@ -77,6 +82,15 @@ export default function StorePage() {
   return (
     <div className="animate-fadeIn space-y-6 pb-28">
       <StoreHero info={info} />
+
+      {info && !info.ordersEnabled && (
+        <p className="flex items-start gap-3 rounded-2xl border border-accent/40 bg-accent/10 p-4 text-sm text-ink" role="status">
+          <Clock className="mt-0.5 h-5 w-5 flex-shrink-0 text-accent-text" aria-hidden="true" />
+          <span>
+            <strong>Vitrine aberta!</strong> Os pedidos pelo app começam em breve. Já dá para conhecer os produtos e montar a sacola.
+          </span>
+        </p>
+      )}
 
       {ongoing && (
         <Link
@@ -310,7 +324,7 @@ function StoreHero({ info }: { info: ReturnType<typeof useStoreInfo>['data'] }) 
             {info?.delivery && (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold">
                 <Bike className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-                Entrega {info.delivery.minFeeCents === info.delivery.maxFeeCents ? formatPrice(info.delivery.minFeeCents) : `de ${formatPrice(info.delivery.minFeeCents)} a ${formatPrice(info.delivery.maxFeeCents)}`}
+                Tele {[...info.delivery.bands.map((b) => `${formatPrice(b.feeCents)} até ${formatKm(b.upToKm)}`), `${formatPrice(info.delivery.beyondFeeCents)} acima`].join(' · ')}
               </span>
             )}
             {info?.freeDeliveryAboveCents && (
@@ -363,15 +377,23 @@ function StoreHero({ info }: { info: ReturnType<typeof useStoreInfo>['data'] }) 
               <p className="flex items-start gap-1.5 text-emerald-300">
                 <CheckCircle2 className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" />
                 <span>
-                  Entregamos em {check.address?.neighborhood}! {formatPrice(check.zone.feeCents)} · {minutesRange(check.zone.etaMinMinutes, check.zone.etaMaxMinutes)}
+                  Entregamos aí! Fica a {check.zone.name} da loja: tele de {formatPrice(check.zone.feeCents)} · {minutesRange(check.zone.etaMinMinutes, check.zone.etaMaxMinutes)}
                 </span>
               </p>
             )}
-            {check?.found && !check.served && (
+            {check?.found && check.located && !check.served && (
               <p className="flex items-start gap-1.5 text-amber-200">
                 <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" />
-                <span>Ainda não entregamos em {check.address?.neighborhood || 'seu bairro'}. Você pode retirar no Studio 85.</span>
+                <span>
+                  {check.distanceKm != null && check.maxKm != null
+                    ? `Fica a ${formatKm(check.distanceKm)} da loja e a tele vai até ${formatKm(check.maxKm)}.`
+                    : 'A entrega está desligada agora.'}{' '}
+                  Você pode retirar no Studio 85.
+                </span>
               </p>
+            )}
+            {check?.found && !check.located && (
+              <p className="text-zinc-300">Achamos o CEP{check.address?.neighborhood ? ` (${check.address.neighborhood})` : ''}. O valor da tele aparece na sacola, pelo endereço completo.</p>
             )}
           </div>
         </form>

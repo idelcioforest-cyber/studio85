@@ -29,8 +29,8 @@ import {
   StoreSettingsSchema,
   StoreStockMovementInput,
   StoreStockMovementSchema,
-  StoreZoneInput,
-  StoreZoneSchema,
+  StoreDeliveryPricingInput,
+  StoreDeliveryPricingSchema,
   UserRole,
   canManage,
 } from '@autowash/shared';
@@ -208,24 +208,15 @@ export class StoreAdminController {
 
   // ---------------------------------------------------------------- entregas
 
-  @Get('zones')
-  zones() {
-    return this.config.zones();
+  /** Valores da tele por distância de rua (só o dono) */
+  @Get('delivery-pricing')
+  deliveryPricing() {
+    return this.config.adminDeliveryPricing();
   }
 
-  @Post('zones')
-  createZone(@Body(new ZodValidationPipe(StoreZoneSchema)) body: StoreZoneInput) {
-    return this.config.saveZone(null, body);
-  }
-
-  @Put('zones/:id')
-  updateZone(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodValidationPipe(StoreZoneSchema)) body: StoreZoneInput) {
-    return this.config.saveZone(id, body);
-  }
-
-  @Delete('zones/:id')
-  deleteZone(@Param('id', ParseUUIDPipe) id: string) {
-    return this.config.deleteZone(id);
+  @Put('delivery-pricing')
+  updateDeliveryPricing(@Body(new ZodValidationPipe(StoreDeliveryPricingSchema)) body: StoreDeliveryPricingInput) {
+    return this.config.updateDeliveryPricing(body);
   }
 
   @Get('couriers')

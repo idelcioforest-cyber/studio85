@@ -1,20 +1,11 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Pencil, Trash2, Link2, Copy, MessageCircle, Bike, MapPinned, RefreshCw } from 'lucide-react';
+import { Plus, Pencil, Trash2, Link2, Copy, MessageCircle, Bike, MapPinned, RefreshCw, Save } from 'lucide-react';
 import { api } from '../../lib/api';
 import { formatPrice } from '../../lib/format';
 import { minutesRange } from '../../lib/store';
 import { Modal } from '../../components/Modal';
-
-interface Zone {
-  id: string;
-  name: string;
-  neighborhoods: string[];
-  feeCents: number;
-  etaMinMinutes: number;
-  etaMaxMinutes: number;
-  isActive: boolean;
-}
 
 interface Courier {
   id: string;
@@ -29,13 +20,11 @@ interface Courier {
 
 const linkFor = (token: string) => `${window.location.origin}/entregador/${token}`;
 
-/** Entregas: áreas por bairro (taxa e tempo) e entregadores (cada um com o seu link, sem app) */
+/** Entregas: valor da tele por distância e entregadores (cada um com o seu link, sem app) */
 export default function AdminStoreDeliveryPage() {
-  const [zoneEdit, setZoneEdit] = useState<Zone | 'new' | null>(null);
   const [courierEdit, setCourierEdit] = useState<Courier | 'new' | null>(null);
   const [link, setLink] = useState<{ name: string; phone: string | null; token: string } | null>(null);
   const queryClient = useQueryClient();
-  const { data: zones = [] } = useQuery({ queryKey: ['admin', 'store', 'zones'], queryFn: () => api<Zone[]>('/admin/store/zones') });
   const { data: couriers = [] } = useQuery({ queryKey: ['admin', 'store', 'couriers'], queryFn: () => api<Courier[]>('/admin/store/couriers'), refetchInterval: 30_000 });
   const regenerate = useMutation({
     mutationFn: (c: Courier) => api<{ token: string }>(`/admin/store/couriers/${c.id}/link`, { method: 'POST' }).then((r) => ({ ...r, c })),
@@ -52,47 +41,7 @@ export default function AdminStoreDeliveryPage() {
         <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">Entregas</h1>
       </header>
 
-      <section className="space-y-3" aria-labelledby="areas">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <h2 id="areas" className="flex items-center gap-2 text-lg font-bold text-ink">
-              <MapPinned className="h-5 w-5 text-accent-text" aria-hidden="true" />
-              Áreas de entrega
-            </h2>
-            <p className="text-sm text-ink-muted">O cliente vê a taxa e o tempo pelo bairro do endereço. Bairro fora das áreas não recebe entrega (pode retirar).</p>
-          </div>
-          <button type="button" onClick={() => setZoneEdit('new')} className="btn-primary">
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            Nova área
-          </button>
-        </div>
-        <ul className="grid gap-3 md:grid-cols-2">
-          {zones.map((z) => (
-            <li key={z.id} className={`card space-y-2 p-4 ${z.isActive ? '' : 'opacity-60'}`}>
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <p className="font-bold text-ink">{z.name}</p>
-                  <p className="text-sm text-ink-muted">
-                    {formatPrice(z.feeCents)} · {minutesRange(z.etaMinMinutes, z.etaMaxMinutes)} {z.isActive ? '' : '· desligada'}
-                  </p>
-                </div>
-                <button type="button" onClick={() => setZoneEdit(z)} className="btn-secondary px-2.5 py-1.5 text-xs" aria-label={`Editar ${z.name}`}>
-                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                  Editar
-                </button>
-              </div>
-              <div className="flex flex-wrap gap-1">
-                {z.neighborhoods.map((n) => (
-                  <span key={n} className="rounded-full bg-subtle px-2 py-0.5 text-xs text-ink">
-                    {n}
-                  </span>
-                ))}
-              </div>
-            </li>
-          ))}
-        </ul>
-        {zones.length === 0 && <p className="card p-6 text-center text-sm text-ink-muted">Nenhuma área ainda: sem área, a loja só aceita retirada.</p>}
-      </section>
+      <DeliveryPricingSection />
 
       <section className="space-y-3" aria-labelledby="entregadores">
         <div className="flex flex-wrap items-end justify-between gap-2">
@@ -154,121 +103,9 @@ export default function AdminStoreDeliveryPage() {
         {couriers.length === 0 && <p className="card p-6 text-center text-sm text-ink-muted">Cadastre quem faz as entregas para despachar os pedidos.</p>}
       </section>
 
-      <ZoneForm zone={zoneEdit} onClose={() => setZoneEdit(null)} />
       <CourierForm courier={courierEdit} onClose={() => setCourierEdit(null)} onCreated={(c) => setLink(c)} />
       <LinkModal link={link} onClose={() => setLink(null)} />
     </div>
-  );
-}
-
-function ZoneForm({ zone, onClose }: { zone: Zone | 'new' | null; onClose: () => void }) {
-  const queryClient = useQueryClient();
-  const editing = zone && zone !== 'new' ? zone : null;
-  const [name, setName] = useState('');
-  const [neighborhoods, setNeighborhoods] = useState('');
-  const [fee, setFee] = useState('');
-  const [min, setMin] = useState('20');
-  const [max, setMax] = useState('40');
-  const [active, setActive] = useState(true);
-  const [loaded, setLoaded] = useState<string | null>(null);
-  const key = zone === 'new' ? 'new' : zone?.id ?? null;
-  if (key !== loaded) {
-    setLoaded(key);
-    setName(editing?.name ?? '');
-    setNeighborhoods(editing?.neighborhoods.join(', ') ?? '');
-    setFee(editing ? (editing.feeCents / 100).toFixed(2).replace('.', ',') : '');
-    setMin(String(editing?.etaMinMinutes ?? 20));
-    setMax(String(editing?.etaMaxMinutes ?? 40));
-    setActive(editing?.isActive ?? true);
-  }
-  const done = () => {
-    queryClient.invalidateQueries({ queryKey: ['admin', 'store'] });
-    queryClient.invalidateQueries({ queryKey: ['store', 'info'] });
-    onClose();
-  };
-  const save = useMutation({
-    mutationFn: () => {
-      const body = {
-        name,
-        neighborhoods: neighborhoods.split(/[,\n;]/).map((n) => n.trim()).filter(Boolean),
-        feeCents: Math.round(Number(fee.replace(/\./g, '').replace(',', '.') || '0') * 100),
-        etaMinMinutes: Number(min),
-        etaMaxMinutes: Number(max),
-        isActive: active,
-      };
-      return editing ? api(`/admin/store/zones/${editing.id}`, { method: 'PUT', body }) : api('/admin/store/zones', { method: 'POST', body });
-    },
-    onSuccess: done,
-  });
-  const remove = useMutation({ mutationFn: () => api(`/admin/store/zones/${editing!.id}`, { method: 'DELETE' }), onSuccess: done });
-  if (!zone) return null;
-  return (
-    <Modal open onClose={onClose} title={editing ? 'Editar área' : 'Nova área de entrega'}>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          save.mutate();
-        }}
-        className="space-y-3"
-      >
-        <div>
-          <label htmlFor="z-name" className="label">
-            Nome da área
-          </label>
-          <input id="z-name" required value={name} onChange={(e) => setName(e.target.value)} className="field" placeholder="Ex.: Zona sul próxima" />
-        </div>
-        <div>
-          <label htmlFor="z-n" className="label">
-            Bairros (separados por vírgula)
-          </label>
-          <textarea id="z-n" required rows={3} value={neighborhoods} onChange={(e) => setNeighborhoods(e.target.value)} className="field" placeholder="Cavalhada, Nonoai, Cristal" />
-          <p className="mt-1 text-xs text-ink-muted">Escreva como aparece no CEP; acentos e maiúsculas não importam.</p>
-        </div>
-        <div className="grid grid-cols-3 gap-3">
-          <div>
-            <label htmlFor="z-fee" className="label">
-              Taxa (R$)
-            </label>
-            <input id="z-fee" inputMode="decimal" required value={fee} onChange={(e) => setFee(e.target.value)} className="field font-mono" placeholder="5,00" />
-          </div>
-          <div>
-            <label htmlFor="z-min" className="label">
-              Tempo mín.
-            </label>
-            <input id="z-min" type="number" min={5} required value={min} onChange={(e) => setMin(e.target.value)} className="field" />
-          </div>
-          <div>
-            <label htmlFor="z-max" className="label">
-              Tempo máx.
-            </label>
-            <input id="z-max" type="number" min={5} required value={max} onChange={(e) => setMax(e.target.value)} className="field" />
-          </div>
-        </div>
-        <p className="text-xs text-ink-muted">O cliente vê o tempo de separação (em Ajustes) somado a este tempo de trajeto.</p>
-        <label className="flex items-center gap-2 text-sm text-ink">
-          <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} className="h-4 w-4 accent-amber-500" />
-          Área ligada
-        </label>
-        {(save.error || remove.error) && (
-          <p className="rounded-xl border border-danger/30 bg-danger/10 p-3 text-sm text-danger" role="alert">
-            {(save.error || remove.error)!.message}
-          </p>
-        )}
-        <div className="flex justify-between gap-2">
-          {editing ? (
-            <button type="button" onClick={() => window.confirm(`Apagar a área ${editing.name}?`) && remove.mutate()} className="btn-danger">
-              <Trash2 className="h-4 w-4" aria-hidden="true" />
-              Apagar
-            </button>
-          ) : (
-            <span />
-          )}
-          <button type="submit" disabled={save.isPending} className="btn-primary">
-            {save.isPending ? 'Salvando…' : 'Salvar'}
-          </button>
-        </div>
-      </form>
-    </Modal>
   );
 }
 
@@ -388,5 +225,245 @@ function LinkModal({ link, onClose }: { link: { name: string; phone: string | nu
         </p>
       </div>
     </Modal>
+  );
+}
+
+interface Pricing {
+  bands: { upToKm: number; feeCents: number }[];
+  beyondFeeCents: number;
+  maxKm: number | null;
+  storeLocationIsDefault: boolean;
+}
+
+interface CepCheck {
+  found: boolean;
+  located: boolean;
+  served: boolean;
+  distanceKm: number | null;
+  maxKm: number | null;
+  address: { neighborhood: string | null; street: string | null } | null;
+  zone: { name: string; feeCents: number; etaMinMinutes: number; etaMaxMinutes: number } | null;
+}
+
+const moneyText = (c: number) => (c / 100).toFixed(2).replace('.', ',');
+const kmText = (km: number) => String(km).replace('.', ',');
+const toCents = (v: string) => Math.round(Number(v.replace(/\./g, '').replace(',', '.') || '0') * 100);
+const toKm = (v: string) => Number(v.replace(',', '.'));
+
+/** Valor da tele pela distância de rua: faixas, valor acima da última, distância máxima e um teste por CEP */
+function DeliveryPricingSection() {
+  const queryClient = useQueryClient();
+  const { data } = useQuery({ queryKey: ['admin', 'store', 'delivery-pricing'], queryFn: () => api<Pricing>('/admin/store/delivery-pricing') });
+  const [bands, setBands] = useState<{ km: string; fee: string }[] | null>(null);
+  const [beyond, setBeyond] = useState('');
+  const [maxKm, setMaxKm] = useState('');
+  const [saved, setSaved] = useState<string | null>(null);
+  if (data && bands === null) {
+    setBands(data.bands.map((b) => ({ km: kmText(b.upToKm), fee: moneyText(b.feeCents) })));
+    setBeyond(moneyText(data.beyondFeeCents));
+    setMaxKm(data.maxKm != null ? kmText(data.maxKm) : '');
+  }
+  const save = useMutation({
+    mutationFn: () =>
+      api<{ message: string }>('/admin/store/delivery-pricing', {
+        method: 'PUT',
+        body: {
+          bands: (bands ?? []).map((b) => ({ upToKm: toKm(b.km), feeCents: toCents(b.fee) })),
+          beyondFeeCents: toCents(beyond),
+          maxKm: maxKm.trim() ? toKm(maxKm) : null,
+        },
+      }),
+    onSuccess: (res) => {
+      setSaved(res.message);
+      queryClient.invalidateQueries({ queryKey: ['admin', 'store'] });
+      queryClient.invalidateQueries({ queryKey: ['store', 'info'] });
+    },
+  });
+  const setBand = (i: number, patch: Partial<{ km: string; fee: string }>) => {
+    setSaved(null);
+    setBands((all) => (all ?? []).map((b, j) => (j === i ? { ...b, ...patch } : b)));
+  };
+  const lastKm = bands?.length ? bands[bands.length - 1].km || '…' : '…';
+
+  return (
+    <section className="space-y-3" aria-labelledby="tele">
+      <div>
+        <h2 id="tele" className="flex items-center gap-2 text-lg font-bold text-ink">
+          <MapPinned className="h-5 w-5 text-accent-text" aria-hidden="true" />
+          Valor da tele
+        </h2>
+        <p className="text-sm text-ink-muted">Pela distância de rua entre a loja e o endereço do cliente, calculada no mapa gratuito do OpenStreetMap.</p>
+      </div>
+
+      {data?.storeLocationIsDefault && (
+        <p className="rounded-xl border border-line-strong bg-subtle p-3 text-xs text-ink">
+          A distância parte da Rua Amapá, 16. Para ficar exato, marque a posição da loja em{' '}
+          <Link to="/admin/loja/ajustes" className="font-bold text-accent-text underline">
+            Ajustes
+          </Link>{' '}
+          (pelo celular, dentro da loja).
+        </p>
+      )}
+
+      {bands && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            save.mutate();
+          }}
+          className="card space-y-4 p-4 sm:p-5"
+        >
+          <ul className="space-y-2">
+            {bands.map((b, i) => (
+              <li key={i} className="flex flex-wrap items-end gap-2">
+                <div className="w-28">
+                  <label htmlFor={`band-km-${i}`} className="label">
+                    Até (km)
+                  </label>
+                  <input id={`band-km-${i}`} inputMode="decimal" required value={b.km} onChange={(e) => setBand(i, { km: e.target.value })} className="field font-mono" />
+                </div>
+                <div className="w-32">
+                  <label htmlFor={`band-fee-${i}`} className="label">
+                    Tele (R$)
+                  </label>
+                  <input id={`band-fee-${i}`} inputMode="decimal" required value={b.fee} onChange={(e) => setBand(i, { fee: e.target.value })} className="field font-mono" />
+                </div>
+                {bands.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSaved(null);
+                      setBands(bands.filter((_, j) => j !== i));
+                    }}
+                    className="btn-secondary px-2.5 py-2.5"
+                    aria-label={`Tirar a faixa de até ${b.km || '?'} km`}
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+          {bands.length < 5 && (
+            <button
+              type="button"
+              onClick={() => {
+                setSaved(null);
+                const last = toKm(bands[bands.length - 1]?.km || '0') || 0;
+                setBands([...bands, { km: kmText(last + 2), fee: beyond || '' }]);
+              }}
+              className="btn-secondary px-3 py-2 text-xs"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Mais uma faixa
+            </button>
+          )}
+          <div className="flex flex-wrap items-end gap-3 border-t border-line pt-4">
+            <div className="w-44">
+              <label htmlFor="band-beyond" className="label">
+                Acima de {lastKm} km (R$)
+              </label>
+              <input
+                id="band-beyond"
+                inputMode="decimal"
+                required
+                value={beyond}
+                onChange={(e) => {
+                  setSaved(null);
+                  setBeyond(e.target.value);
+                }}
+                className="field font-mono"
+              />
+            </div>
+            <div className="w-44">
+              <label htmlFor="band-max" className="label">
+                Entregar até (km)
+              </label>
+              <input
+                id="band-max"
+                inputMode="decimal"
+                value={maxKm}
+                onChange={(e) => {
+                  setSaved(null);
+                  setMaxKm(e.target.value);
+                }}
+                placeholder="sem limite"
+                className="field font-mono"
+              />
+            </div>
+          </div>
+          <p className="text-xs text-ink-muted">“Entregar até” vazio entrega em qualquer distância. Com um limite, quem mora mais longe só pode retirar na loja.</p>
+          {save.error && (
+            <p className="rounded-xl border border-danger/30 bg-danger/10 p-3 text-sm text-danger" role="alert">
+              {save.error.message}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="submit" disabled={save.isPending} className="btn-primary">
+              <Save className="h-4 w-4" aria-hidden="true" />
+              {save.isPending ? 'Salvando…' : 'Salvar valores'}
+            </button>
+            {saved && (
+              <p className="text-sm font-semibold text-success" role="status">
+                {saved}
+              </p>
+            )}
+          </div>
+        </form>
+      )}
+
+      <CepSimulator />
+    </section>
+  );
+}
+
+/** Teste rápido: quanto sai a tele para um CEP (com os valores salvos) */
+function CepSimulator() {
+  const [cep, setCep] = useState('');
+  const check = useMutation({ mutationFn: (digits: string) => api<CepCheck>(`/store/cep/${digits}`) });
+  const r = check.data;
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        const digits = cep.replace(/\D/g, '');
+        if (digits.length === 8) check.mutate(digits);
+      }}
+      className="card space-y-2 p-4"
+    >
+      <label htmlFor="sim-cep" className="text-sm font-bold text-ink">
+        Testar um CEP
+      </label>
+      <div className="flex max-w-sm gap-2">
+        <input
+          id="sim-cep"
+          inputMode="numeric"
+          value={cep}
+          onChange={(e) => {
+            const d = e.target.value.replace(/\D/g, '').slice(0, 8);
+            setCep(d.length > 5 ? `${d.slice(0, 5)}-${d.slice(5)}` : d);
+          }}
+          placeholder="00000-000"
+          className="field min-w-0 flex-1 font-mono"
+        />
+        <button type="submit" disabled={check.isPending || cep.replace(/\D/g, '').length !== 8} className="btn-secondary">
+          {check.isPending ? 'Calculando…' : 'Calcular'}
+        </button>
+      </div>
+      <div aria-live="polite" className="text-sm">
+        {check.error && <p className="text-danger">{check.error.message}</p>}
+        {r && !r.found && <p className="text-danger">CEP não encontrado.</p>}
+        {r?.found && !r.located && <p className="text-ink-muted">O mapa não achou a posição desse CEP agora. Na sacola, o cálculo usa o endereço completo.</p>}
+        {r?.found && r.served && r.zone && (
+          <p className="text-ink">
+            <strong>{r.zone.name}</strong> de rua até {r.address?.street ?? 'o CEP'}
+            {r.address?.neighborhood ? ` (${r.address.neighborhood})` : ''}: tele de <strong>{formatPrice(r.zone.feeCents)}</strong> · {minutesRange(r.zone.etaMinMinutes, r.zone.etaMaxMinutes)}
+          </p>
+        )}
+        {r?.found && r.located && !r.served && (
+          <p className="text-warning">{r.distanceKm != null ? `${kmText(r.distanceKm)} km: passa da distância máxima de entrega.` : 'A entrega está desligada em Ajustes.'}</p>
+        )}
+      </div>
+    </form>
   );
 }
