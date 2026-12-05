@@ -81,7 +81,9 @@ export class StoreController {
     return this.catalog.publicCatalog();
   }
 
+  // Cada foto é um pedido: a vitrine e o painel abrem 150+ de uma vez, e o limite geral (100/min) cortava as do fim
   @Public()
+  @Throttle({ default: { limit: 1500, ttl: 60_000 } })
   @Get('store/products/:id/image')
   async productImage(@Param('id', ParseUUIDPipe) id: string, @Res() res: Response) {
     const image = await this.catalog.productImage(id);
