@@ -246,4 +246,25 @@ describe('Conveniência (pedido, estoque, cupom, idade e entrega)', () => {
       await prisma.storeSettings.update({ where: { id: originalSettings!.id }, data: { ordersEnabled: true } });
     }
   });
+
+  it('Catálogo importado sem preço: fica fora da vitrine, não liga e não entra na sacola até o dono pôr o preço', async () => {
+    const catalog = new StoreCatalogService(prisma);
+    const draft = await prisma.storeProduct.create({
+      data: { categoryId: ids.category, name: `Importado ${tag}`, priceCents: 0, isActive: false, trackStock: false, imageSource: 'Open Food Facts' },
+    });
+    await expect(catalog.setProductActive(draft.id, true)).rejects.toThrow(/Coloque o preço/);
+    // Mesmo que alguém marque direto no banco, sem preço não aparece nem vende
+    await prisma.storeProduct.update({ where: { id: draft.id }, data: { isActive: true } });
+    const shown = (await catalog.publicCatalog()).categories.flatMap((c) => c.products).map((p) => p.id);
+    expect(shown).not.toContain(draft.id);
+    const quote = await orders.quote(ids.user, { ...base(), items: [{ productId: draft.id, quantity: 1 }] });
+    expect(quote.lines[0].issue).toBe('UNAVAILABLE');
+    expect(quote.subtotalCents).toBe(0);
+    // Com preço, liga normalmente; trocar a foto tira o crédito da origem
+    await prisma.storeProduct.update({ where: { id: draft.id }, data: { priceCents: 450, isActive: false } });
+    const on = await catalog.setProductActive(draft.id, true);
+    expect(on.product.isActive).toBe(true);
+    const after = await catalog.publicCatalog();
+    expect(after.categories.flatMap((c) => c.products).map((p) => p.id)).toContain(draft.id);
+  });
 });

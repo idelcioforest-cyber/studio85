@@ -250,9 +250,9 @@ export class StoreConfigService {
     return { lat: found.lat, lng: found.lng };
   }
 
-  /** Posição do CEP (para o "entregamos no seu CEP?" da vitrine) */
-  async locateCep(cep: string, known?: { lat: number | null; lng: number | null }): Promise<GeoPoint | null> {
-    return (await this.geo.locateCep(cep)) ?? (known?.lat != null && known?.lng != null ? { lat: known.lat, lng: known.lng } : null);
+  /** Posição do CEP (para o "entregamos no seu CEP?" da vitrine), com a rua do CEP como reserva */
+  async locateCep(cep: string, info?: { street: string | null; city: string | null; state: string | null }): Promise<GeoPoint | null> {
+    return this.geo.locateCep(cep, info);
   }
 
   // ---------------------------------------------------------------- entregadores

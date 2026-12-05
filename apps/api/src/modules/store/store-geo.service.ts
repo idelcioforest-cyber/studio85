@@ -31,6 +31,8 @@ const MISS_TTL_MS = 10 * 60_000;
 const DETOUR_FACTOR = 1.35;
 const FALLBACK_SPEED_KMH = 25;
 const ROUTERS = ['https://router.project-osrm.org/route/v1/driving', 'https://routing.openstreetmap.de/routed-car/route/v1/driving'];
+// Cota grátis do AwesomeAPI estourada (hospedagem compartilhada divide o IP): descansa antes de tentar de novo
+const AWESOME_REST_MS = 30 * 60_000;
 
 /** Chave do endereço: muda quando rua, número, CEP ou cidade mudam (aí a posição é buscada de novo) */
 export function addressGeoKey(a: AddressForGeo): string {
@@ -52,6 +54,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * Mapas gratuitos para calcular a tele da conveniência.
  * - Posição do endereço: OpenStreetMap (Nominatim) com o número da casa. Sem o número no mapa, usa o trecho do CEP
  *   (AwesomeAPI), que em Porto Alegre cobre um pedaço da rua; por último, o meio da rua no OpenStreetMap.
+ *   As coordenadas do BrasilAPI não são usadas: em Porto Alegre chegam a errar 5 km (Teresópolis caía no Centro).
  * - Distância de rua: OSRM (rotas do OpenStreetMap), com um servidor reserva. Se os dois falharem, linha reta
  *   com 35% a mais.
  * Tudo fica guardado em memória, e o Nominatim recebe no máximo uma consulta por segundo (regra de uso dele).
@@ -64,6 +67,7 @@ export class StoreGeoService {
   private readonly routes = new Map<string, RouteInfo>();
   private nominatimQueue: Promise<unknown> = Promise.resolve();
   private lastNominatimAt = 0;
+  private awesomeRestUntil = 0;
 
   /** Posição do endereço de entrega */
   async locateAddress(address: AddressForGeo): Promise<(GeoPoint & { source: GeoSource }) | null> {
@@ -89,19 +93,29 @@ export class StoreGeoService {
     return found;
   }
 
-  /** Posição do CEP (centro do trecho de rua) */
-  async locateCep(raw: string): Promise<GeoPoint | null> {
+  /**
+   * Posição do CEP: o trecho de rua do AwesomeAPI e, se ele não responder, a rua do CEP no OpenStreetMap
+   * (street vem da consulta do CEP; sem ela, não dá para localizar)
+   */
+  async locateCep(raw: string, street?: { street: string | null; city: string | null; state: string | null }): Promise<GeoPoint | null> {
     const cep = raw.replace(/\D/g, '');
     if (cep.length !== 8) return null;
     const cached = this.fresh(this.ceps, cep);
     if (cached !== undefined) return cached;
 
     let found: GeoPoint | null = null;
-    const awesome = await this.fetchJson<{ lat?: string; lng?: string }>(`https://cep.awesomeapi.com.br/json/${cep}`);
-    found = this.point(awesome?.lat, awesome?.lng);
-    if (!found) {
-      const brasil = await this.fetchJson<{ location?: { coordinates?: { latitude?: string; longitude?: string } } }>(`https://brasilapi.com.br/api/cep/v2/${cep}`);
-      found = this.point(brasil?.location?.coordinates?.latitude, brasil?.location?.coordinates?.longitude);
+    if (Date.now() >= this.awesomeRestUntil) {
+      const awesome = await this.fetchJson<{ lat?: string; lng?: string }>(`https://cep.awesomeapi.com.br/json/${cep}`, (status) => {
+        if (status === 429) {
+          this.awesomeRestUntil = Date.now() + AWESOME_REST_MS;
+          this.logger.warn('AwesomeAPI sem cota agora; o CEP é localizado pela rua no OpenStreetMap por 30 minutos.');
+        }
+      });
+      found = this.point(awesome?.lat, awesome?.lng);
+    }
+    if (!found && street?.street) {
+      const onMap = await this.nominatim(street.street, street.city || 'Porto Alegre', street.state || 'RS');
+      if (onMap) found = { lat: onMap.lat, lng: onMap.lng };
     }
     this.remember(this.ceps, cep, found);
     return found;
@@ -172,10 +186,13 @@ export class StoreGeoService {
     cache.set(key, { value, at: Date.now() });
   }
 
-  private async fetchJson<T>(url: string): Promise<T | null> {
+  private async fetchJson<T>(url: string, onError?: (status: number) => void): Promise<T | null> {
     try {
       const response = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': USER_AGENT, Referer: 'https://studio85poa.com.br/' }, signal: AbortSignal.timeout(6000) });
-      if (!response.ok) return null;
+      if (!response.ok) {
+        onError?.(response.status);
+        return null;
+      }
       return (await response.json()) as T;
     } catch (error) {
       this.logger.debug(`Mapa sem resposta (${new URL(url).host}): ${(error as Error).message}`);

@@ -32,9 +32,13 @@ interface AdminProduct {
   isActive: boolean;
   tint: string | null;
   imageUrl: string | null;
+  // Foto que veio de fora (ex.: Open Food Facts) e ainda não foi trocada pela do dono
+  imageSource: string | null;
   lowStock: boolean;
   sold30d: number;
 }
+
+type Filter = 'all' | 'inactive' | 'noprice' | 'nophoto' | 'low' | 'promo';
 
 interface AdminCategory {
   id: string;
@@ -58,7 +62,7 @@ export default function AdminStoreProductsPage() {
   const { isAdmin } = useAuth();
   const [term, setTerm] = useState('');
   const [category, setCategory] = useState('');
-  const [filter, setFilter] = useState<'all' | 'low' | 'inactive' | 'promo'>('all');
+  const [filter, setFilter] = useState<Filter>('all');
   const [editing, setEditing] = useState<AdminProduct | 'new' | null>(null);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const { data: products = [], isLoading } = useQuery({ queryKey: ['admin', 'store', 'products'], queryFn: () => api<AdminProduct[]>('/admin/store/products') });
@@ -78,9 +82,15 @@ export default function AdminStoreProductsPage() {
       (p) =>
         (!t || `${p.name} ${p.unitLabel ?? ''} ${p.barcode ?? ''}`.toLowerCase().includes(t)) &&
         (!category || p.categoryId === category) &&
-        (filter === 'all' || (filter === 'low' && p.lowStock) || (filter === 'inactive' && !p.isActive) || (filter === 'promo' && p.promoPriceCents != null)),
+        (filter === 'all' ||
+          (filter === 'low' && p.lowStock) ||
+          (filter === 'inactive' && !p.isActive) ||
+          (filter === 'noprice' && p.priceCents < 1) ||
+          (filter === 'nophoto' && !p.imageUrl) ||
+          (filter === 'promo' && p.promoPriceCents != null)),
     );
   }, [products, term, category, filter]);
+  const unpriced = products.filter((p) => p.priceCents < 1).length;
 
   return (
     <div className="animate-fadeIn space-y-5">
@@ -89,7 +99,8 @@ export default function AdminStoreProductsPage() {
           <p className="eyebrow">Conveniência</p>
           <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">Produtos</h1>
           <p className="mt-1 text-sm text-ink-muted">
-            {products.length} produtos · {products.filter((p) => p.isActive).length} na vitrine · {products.filter((p) => p.lowStock && p.isActive).length} com estoque baixo
+            {products.length} produtos · {products.filter((p) => p.isActive).length} na vitrine
+            {unpriced > 0 ? ` · ${unpriced} sem preço` : ''} · {products.filter((p) => p.lowStock && p.isActive).length} com estoque baixo
           </p>
           {!isAdmin && <p className="mt-1 text-sm text-ink">Acabou um produto? Desmarque “Vitrine” e ele sai da loja na hora.</p>}
         </div>
@@ -126,13 +137,15 @@ export default function AdminStoreProductsPage() {
             </option>
           ))}
         </select>
-        <div className="inline-grid grid-cols-4 gap-1 rounded-xl bg-subtle p-1" role="group" aria-label="Filtro">
+        <div className="flex flex-wrap gap-1 rounded-xl bg-subtle p-1" role="group" aria-label="Filtro">
           {(
             [
               ['all', 'Todos'],
+              ['inactive', 'Fora da vitrine'],
+              ['noprice', 'Sem preço'],
+              ['nophoto', 'Sem foto'],
               ['low', 'Estoque baixo'],
               ['promo', 'Em oferta'],
-              ['inactive', 'Fora da vitrine'],
             ] as const
           ).map(([k, l]) => (
             <button key={k} type="button" aria-pressed={filter === k} onClick={() => setFilter(k)} className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold ${filter === k ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'}`}>
@@ -142,6 +155,16 @@ export default function AdminStoreProductsPage() {
         </div>
       </div>
 
+      {isAdmin && unpriced > 0 && filter !== 'noprice' && (
+        <div className="card flex flex-col gap-2 border-accent/40 bg-accent/10 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm text-ink">
+            <strong>{unpriced} produtos do catálogo esperando o seu preço.</strong> Eles não aparecem para o cliente. Escolha os que você vende, coloque o preço e ligue “Na vitrine”.
+          </p>
+          <button type="button" onClick={() => setFilter('noprice')} className="btn-secondary flex-shrink-0 px-3 py-2 text-xs">
+            Ver os sem preço
+          </button>
+        </div>
+      )}
       {isLoading && <p className="py-10 text-center text-sm text-ink-muted">Carregando produtos…</p>}
       {toggle.error && (
         <p className="rounded-xl border border-danger/30 bg-danger/10 p-3 text-sm text-danger" role="alert">
@@ -151,7 +174,7 @@ export default function AdminStoreProductsPage() {
 
       <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
         {visible.map((p) => (
-          <li key={p.id} className={`card flex gap-3 p-3 ${p.isActive ? '' : 'opacity-60'}`}>
+          <li key={p.id} className={`card flex gap-3 p-3 ${p.isActive ? '' : 'bg-subtle'}`}>
             <div className="h-20 w-20 flex-shrink-0 overflow-hidden rounded-xl">
               <ProductVisual imageUrl={p.imageUrl} tint={p.tint} icon={p.icon} name={p.name} iconClassName="h-8 w-8" />
             </div>
@@ -162,11 +185,12 @@ export default function AdminStoreProductsPage() {
                 {p.categoryName}
               </p>
               <p className="mt-0.5 text-sm">
-                <strong className="text-ink">{formatPrice(p.effectivePriceCents)}</strong>
+                {p.priceCents < 1 ? <strong className="text-warning">Sem preço</strong> : <strong className="text-ink">{formatPrice(p.effectivePriceCents)}</strong>}
                 {p.promoPriceCents != null && <span className="ml-1 text-xs text-ink-muted line-through">{formatPrice(p.priceCents)}</span>}
                 {p.marginPercent != null && <span className={`ml-2 text-xs font-semibold ${p.marginPercent < 20 ? 'text-warning' : 'text-success'}`}>{p.marginPercent}% margem</span>}
               </p>
               <div className="mt-1 flex flex-wrap gap-1">
+                {!p.isActive && <span className="rounded-full border border-line-strong px-2 py-0.5 text-[11px] font-bold text-ink-muted">Fora da vitrine</span>}
                 <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${!p.trackStock ? 'bg-subtle text-ink-muted' : p.stockQty <= 0 ? 'bg-danger/10 text-danger' : p.lowStock ? 'bg-warning/15 text-warning' : 'bg-success/10 text-success'}`}>
                   {!p.trackStock ? 'Sem controle' : p.stockQty <= 0 ? 'Esgotado' : `${p.stockQty} em estoque`}
                 </span>
@@ -188,15 +212,26 @@ export default function AdminStoreProductsPage() {
               ) : (
                 <span />
               )}
-              <label className="flex items-center gap-1.5 text-xs font-semibold text-ink">
-                <input
-                  type="checkbox"
-                  checked={p.isActive}
-                  onChange={(e) => toggle.mutate({ id: p.id, isActive: e.target.checked })}
-                  className="h-4 w-4 accent-amber-500"
-                />
-                Vitrine
-              </label>
+              {p.priceCents < 1 ? (
+                // Sem preço não vai para a vitrine: o dono abre, coloca o preço e liga
+                isAdmin ? (
+                  <button type="button" onClick={() => setEditing(p)} className="text-xs font-semibold text-accent-text underline underline-offset-2" aria-label={`Pôr preço em ${p.name}`}>
+                    Pôr preço
+                  </button>
+                ) : (
+                  <span className="text-xs text-ink-muted">Sem preço</span>
+                )
+              ) : (
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+                  <input
+                    type="checkbox"
+                    checked={p.isActive}
+                    onChange={(e) => toggle.mutate({ id: p.id, isActive: e.target.checked })}
+                    className="h-4 w-4 accent-amber-500"
+                  />
+                  Vitrine
+                </label>
+              )}
             </div>
           </li>
         ))}
@@ -242,7 +277,8 @@ function ProductForm({ product, categories, onClose }: { product: AdminProduct |
             name: editing.name,
             description: editing.description ?? '',
             unitLabel: editing.unitLabel ?? '',
-            price: toMoney(editing.priceCents),
+            // Produto do catálogo ainda sem preço: o campo vem vazio para o dono digitar o dele
+            price: editing.priceCents > 0 ? toMoney(editing.priceCents) : '',
             promo: toMoney(editing.promoPriceCents),
             cost: toMoney(editing.costCents),
             barcode: editing.barcode ?? '',
@@ -391,6 +427,9 @@ function ProductForm({ product, categories, onClose }: { product: AdminProduct |
             <p className={`rounded-xl bg-subtle px-3 py-2 text-sm font-bold ${margin == null ? 'text-ink-muted' : margin < 20 ? 'text-warning' : 'text-success'}`}>{margin == null ? 'informe o custo' : `${margin}%`}</p>
           </div>
         </div>
+        {editing && editing.priceCents < 1 && !f.isActive && (
+          <p className="text-xs text-ink-muted">Depois de pôr o preço, ligue “Na vitrine” aqui embaixo para o cliente ver o produto.</p>
+        )}
         {promo != null && price != null && (
           <p className={`text-xs ${promo < price ? 'text-ink-muted' : 'text-danger'}`}>
             {promo < price ? `Na vitrine aparece "de ${formatPrice(price)} por ${formatPrice(promo)}". Só use se o preço normal foi praticado de verdade (Código de Defesa do Consumidor).` : 'O preço da oferta precisa ser menor que o preço normal.'}
@@ -508,6 +547,9 @@ function PhotoBlock({
           <button type="button" onClick={() => removeImage.mutate()} disabled={removeImage.isPending} className="block text-xs font-semibold text-danger hover:underline">
             Tirar foto
           </button>
+        )}
+        {current.imageUrl && current.imageSource && (
+          <p className="max-w-xs text-xs text-ink">Foto do {current.imageSource}: confira se é o mesmo produto e tamanho. Se não for, troque pela sua.</p>
         )}
         <p className="text-xs text-ink-muted">JPG, PNG ou WebP até 4 MB. Fundo branco fica melhor.</p>
         {upload.error && <p className="text-xs text-danger">{upload.error.message}</p>}

@@ -23,6 +23,12 @@ const slugify = (text: string) =>
     .replace(/^-+|-+$/g, '')
     .slice(0, 50) || 'categoria';
 
+/** Produto à venda: ligado na vitrine e com preço (o catálogo importado entra sem preço, e o dono decide) */
+export const ON_SALE: Prisma.StoreProductWhereInput = { isActive: true, priceCents: { gt: 0 } };
+
+/** Origem das fotos importadas do Open Food Facts (licença CC BY-SA: a loja dá o crédito) */
+export const OPEN_FOOD_FACTS = 'Open Food Facts';
+
 /** Imagem do produto com versão no endereço (o navegador guarda e só baixa de novo quando muda) */
 const imageUrl = (p: StoreProduct) =>
   p.imageStorageKey ? `/api/v1/store/products/${p.id}/image?v=${p.imageUpdatedAt?.getTime() ?? 0}` : null;
@@ -36,24 +42,26 @@ export class StoreCatalogService {
 
   // ---------------------------------------------------------------- vitrine
 
-  /** Produtos ativos de categorias ativas, com o que vende mais primeiro dentro de cada categoria */
+  /** Produtos à venda de categorias ativas, com o que vende mais primeiro dentro de cada categoria */
   async publicCatalog() {
     const [categories, sales] = await Promise.all([
       this.prisma.storeCategory.findMany({
         where: { isActive: true },
         orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-        include: { products: { where: { isActive: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] } },
+        include: { products: { where: ON_SALE, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] } },
       }),
       this.salesRanking(30),
     ]);
     const rank = new Map(sales.map((s, i) => [s.productId, i]));
+    const visible = categories.filter((c) => c.products.length > 0);
     return {
-      categories: categories
-        .filter((c) => c.products.length > 0)
+      categories: visible
         .map((c) => ({ id: c.id, name: c.name, slug: c.slug, icon: c.icon, products: c.products.map((p) => this.publicProduct(p, c)) })),
       // Mais pedidos dos últimos 30 dias (até 12)
       bestSellerIds: sales.filter((s) => categories.some((c) => c.products.some((p) => p.id === s.productId))).slice(0, 12).map((s) => s.productId),
       rank: Object.fromEntries(rank),
+      // Crédito das fotos que vieram do Open Food Facts, só quando alguma está na vitrine
+      openFoodFactsPhotos: visible.some((c) => c.products.some((p) => p.imageStorageKey && p.imageSource === OPEN_FOOD_FACTS)),
     };
   }
 
@@ -181,6 +189,7 @@ export class StoreCatalogService {
       isActive: p.isActive,
       tint: p.tint,
       imageUrl: imageUrl(p),
+      imageSource: p.imageStorageKey ? p.imageSource : null,
       lowStock: p.trackStock && p.stockQty <= p.minStock,
       updatedAt: p.updatedAt,
     };
@@ -209,10 +218,12 @@ export class StoreCatalogService {
     return { success: true, message: 'Produto atualizado.', product: this.adminProduct(product) };
   }
 
-  /** Liga ou desliga o produto da vitrine num toque */
+  /** Liga ou desliga o produto da vitrine num toque (sem preço não liga) */
   async setProductActive(id: string, isActive: boolean) {
-    const product = await this.prisma.storeProduct.update({ where: { id }, data: { isActive } }).catch(() => null);
-    if (!product) throw new NotFoundException('Produto não encontrado.');
+    const current = await this.prisma.storeProduct.findUnique({ where: { id }, select: { priceCents: true } });
+    if (!current) throw new NotFoundException('Produto não encontrado.');
+    if (isActive && current.priceCents < 1) throw new BadRequestException('Coloque o preço antes de pôr o produto na vitrine.');
+    const product = await this.prisma.storeProduct.update({ where: { id }, data: { isActive } });
     return { success: true, product: this.adminProduct(product) };
   }
 
@@ -239,7 +250,8 @@ export class StoreCatalogService {
     const key = await saveStoredFile('products', file.buffer, type.ext);
     const updated = await this.prisma.storeProduct.update({
       where: { id },
-      data: { imageStorageKey: key, imageMimeType: type.mime, imageUpdatedAt: new Date() },
+      // Foto enviada pelo dono: deixa de precisar do crédito de outra origem
+      data: { imageStorageKey: key, imageMimeType: type.mime, imageUpdatedAt: new Date(), imageSource: null },
     });
     await deleteStoredFile(product.imageStorageKey);
     return { success: true, product: this.adminProduct(updated) };
@@ -248,7 +260,7 @@ export class StoreCatalogService {
   async removeProductImage(id: string) {
     const product = await this.prisma.storeProduct.findUnique({ where: { id } });
     if (!product) throw new NotFoundException('Produto não encontrado.');
-    const updated = await this.prisma.storeProduct.update({ where: { id }, data: { imageStorageKey: null, imageMimeType: null, imageUpdatedAt: new Date() } });
+    const updated = await this.prisma.storeProduct.update({ where: { id }, data: { imageStorageKey: null, imageMimeType: null, imageUpdatedAt: new Date(), imageSource: null } });
     await deleteStoredFile(product.imageStorageKey);
     return { success: true, product: this.adminProduct(updated) };
   }

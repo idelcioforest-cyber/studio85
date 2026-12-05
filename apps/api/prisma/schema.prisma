@@ -1233,6 +1233,8 @@ model StoreProduct {
   imageStorageKey String?   @map("image_storage_key") @db.VarChar(255)
   imageMimeType   String?   @map("image_mime_type") @db.VarChar(60)
   imageUpdatedAt  DateTime? @map("image_updated_at")
+  // Foto que não é do dono (ex.: "Open Food Facts", licença CC BY-SA): a loja mostra o crédito no rodapé
+  imageSource     String?   @map("image_source") @db.VarChar(60)
   sortOrder       Int       @default(0) @map("sort_order")
   createdAt       DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @updatedAt @map("updated_at")

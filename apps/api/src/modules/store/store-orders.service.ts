@@ -113,7 +113,9 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
     for (const item of input.items) {
       const p = products.find((x) => x.id === item.productId);
       if (!p) continue;
-      const available = !p.isActive || !p.category.isActive ? 0 : p.trackStock ? Math.max(0, p.stockQty) : 99;
+      // Fora da vitrine, categoria desligada ou ainda sem preço: não vende
+      const offSale = !p.isActive || !p.category.isActive || p.priceCents < 1;
+      const available = offSale ? 0 : p.trackStock ? Math.max(0, p.stockQty) : 99;
       const max = Math.min(available, p.maxPerOrder ?? 99);
       const quantity = Math.min(item.quantity, max);
       const unit = effectiveStorePrice(p);
@@ -132,7 +134,7 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
         totalCents: unit * quantity,
         isAgeRestricted: p.isAgeRestricted,
         isCold: p.isCold,
-        issue: !p.isActive || !p.category.isActive ? 'UNAVAILABLE' : quantity === 0 ? 'SOLD_OUT' : quantity < item.quantity ? 'REDUCED' : null,
+        issue: offSale ? 'UNAVAILABLE' : quantity === 0 ? 'SOLD_OUT' : quantity < item.quantity ? 'REDUCED' : null,
       });
     }
     const valid = lines.filter((l) => l.quantity > 0);

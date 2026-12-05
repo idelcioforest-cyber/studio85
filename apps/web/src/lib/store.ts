@@ -80,6 +80,8 @@ export interface StoreCategory {
 export interface StoreCatalog {
   categories: StoreCategory[];
   bestSellerIds: string[];
+  // Alguma foto na vitrine veio do Open Food Facts (a licença pede o crédito)
+  openFoodFactsPhotos?: boolean;
 }
 
 export interface QuoteLine {

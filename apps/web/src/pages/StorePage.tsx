@@ -207,7 +207,7 @@ export default function StorePage() {
         )
       )}
 
-      <StoreFooterNote info={info} />
+      <StoreFooterNote info={info} photoCredit={Boolean(catalog?.openFoodFactsPhotos)} />
       <CartBar totalCents={subtotal} freeDeliveryAboveCents={info?.freeDeliveryAboveCents ?? null} />
       {gate}
     </div>
@@ -403,7 +403,7 @@ function StoreHero({ info }: { info: ReturnType<typeof useStoreInfo>['data'] }) 
 }
 
 /** Rodapé da loja: avisos de bebida alcoólica, horário e dados exigidos para loja online */
-function StoreFooterNote({ info }: { info: ReturnType<typeof useStoreInfo>['data'] }) {
+function StoreFooterNote({ info, photoCredit }: { info: ReturnType<typeof useStoreInfo>['data']; photoCredit: boolean }) {
   const days = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
   return (
     <section aria-label="Informações da loja" className="card space-y-3 p-5 text-sm text-ink-muted">
@@ -425,6 +425,19 @@ function StoreFooterNote({ info }: { info: ReturnType<typeof useStoreInfo>['data
           Trocas e cancelamentos
         </Link>
       </p>
+      {photoCredit && (
+        <p className="text-xs">
+          Algumas fotos de produtos:{' '}
+          <a href="https://world.openfoodfacts.org/" target="_blank" rel="noopener noreferrer" className="underline hover:text-ink">
+            Open Food Facts
+          </a>{' '}
+          e colaboradores, licença{' '}
+          <a href="https://creativecommons.org/licenses/by-sa/3.0/deed.pt_BR" target="_blank" rel="noopener noreferrer" className="underline hover:text-ink">
+            CC BY-SA 3.0
+          </a>
+          .
+        </p>
+      )}
     </section>
   );
 }
