@@ -1,4 +1,5 @@
 import { ConflictException, Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { canManage, CreateStaffInput, formatPlate, STAFF_ROLE_LABELS, UpdateStaffInput } from '@autowash/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import { generateTemporaryPassword, hashPassword } from '../../common/utils/crypto.util';
@@ -7,6 +8,13 @@ import { toZonedDateString, zonedTimeToUtc } from '../../common/utils/timezone.u
 const TIMEZONE = 'America/Sao_Paulo';
 const TEAM_ROLES = ['ADMIN', 'MANAGER', 'ATTENDANT'];
 const EMPLOYEE_ROLE = 'ATTENDANT';
+const PLATFORM_ROLE = 'SUPER_ADMIN';
+
+/** A conta da plataforma (suporte do sistema) não é da equipe da loja: só ela mesma se vê na lista */
+const teamVisibleTo = (viewerRoles: string[]): Prisma.UserWhereInput => ({
+  roles: { some: { role: { name: { in: TEAM_ROLES } } } },
+  ...(viewerRoles.includes(PLATFORM_ROLE) ? {} : { NOT: { roles: { some: { role: { name: PLATFORM_ROLE } } } } }),
+});
 
 const APPOINTMENT_STATUS: Record<string, string> = {
   CONFIRMED: 'Agendado',
@@ -92,9 +100,9 @@ export class TeamService {
   constructor(private prisma: PrismaService) {}
 
   /** Todos que entram no painel: dono, gerente e funcionários */
-  async list() {
+  async list(viewerRoles: string[]) {
     const users = await this.prisma.user.findMany({
-      where: { roles: { some: { role: { name: { in: TEAM_ROLES } } } } },
+      where: teamVisibleTo(viewerRoles),
       include: { roles: { include: { role: true } } },
       orderBy: { name: 'asc' },
     });
@@ -119,7 +127,9 @@ export class TeamService {
       include: { roles: { include: { role: true } } },
     });
     if (existing) {
-      const isTeam = existing.roles.some((r) => TEAM_ROLES.includes(r.role.name));
+      const roles = existing.roles.map((r) => r.role.name);
+      if (roles.includes(PLATFORM_ROLE)) throw new ConflictException('Este e-mail não pode ser usado. Use outro e-mail para o acesso de funcionário.');
+      const isTeam = roles.some((r) => TEAM_ROLES.includes(r));
       throw new ConflictException(
         isTeam
           ? 'Este e-mail já está na equipe.'
@@ -199,9 +209,9 @@ export class TeamService {
   }
 
   /** O que a pessoa fez no painel, em português simples */
-  async activity(id: string) {
+  async activity(id: string, viewerRoles: string[]) {
     const member = await this.prisma.user.findFirst({
-      where: { id, roles: { some: { role: { name: { in: TEAM_ROLES } } } } },
+      where: { id, ...teamVisibleTo(viewerRoles) },
       select: { id: true },
     });
     if (!member) throw new NotFoundException('Pessoa da equipe não encontrada.');

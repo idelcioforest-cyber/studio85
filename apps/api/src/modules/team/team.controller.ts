@@ -9,6 +9,7 @@ import {
   UpdateStaffSchema,
   UserRole,
 } from '@autowash/shared';
+import { AuthenticatedUser, CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { TeamService } from './team.service';
@@ -23,8 +24,8 @@ export class TeamController {
 
   @Get()
   @ApiOperation({ summary: 'Dono, gerente e funcionários, com a última atividade' })
-  list() {
-    return this.team.list();
+  list(@CurrentUser() user: AuthenticatedUser) {
+    return this.team.list(user.roles);
   }
 
   @Post()
@@ -52,7 +53,7 @@ export class TeamController {
 
   @Get(':id/activity')
   @ApiOperation({ summary: 'O que a pessoa fez no painel (últimas 40 ações)' })
-  activity(@Param('id', ParseUUIDPipe) id: string) {
-    return this.team.activity(id);
+  activity(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.team.activity(id, user.roles);
   }
 }

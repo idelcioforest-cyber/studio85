@@ -196,11 +196,37 @@ describe('Equipe: acesso de funcionário', () => {
         { userId: id, action: 'POST /api/v1/admin/qualquer-coisa', resource: 'admin' },
       ],
     });
-    const activity = await team.activity(id);
+    const activity = await team.activity(id, ['ADMIN']);
     const texts = activity.map((a) => a.text);
     expect(texts).toContain('Recebeu o pagamento de TST1E23 no Pix');
     expect(texts).toContain('Pausou a loja');
     expect(texts.some((t) => t.includes('qualquer-coisa'))).toBe(false);
     await prisma.auditLog.deleteMany({ where: { userId: id } });
+  });
+
+  it('a conta da plataforma não aparece na equipe para o dono', async () => {
+    const roleId = async (name: string) => (await prisma.role.upsert({ where: { name }, update: {}, create: { name } })).id;
+    const platform = await prisma.user.create({
+      data: {
+        name: 'PLATAFORMA TESTE',
+        email: `plat.${tag}@demo.studio85.test`,
+        passwordHash: 'x',
+        status: 'ACTIVE',
+        roles: { create: [{ roleId: await roleId('SUPER_ADMIN') }, { roleId: await roleId('ADMIN') }] },
+      },
+    });
+    createdUsers.push(platform.id);
+
+    for (const viewer of [['ADMIN'], ['MANAGER']]) {
+      const seen = (await team.list(viewer)).map((m) => m.id);
+      expect(seen).not.toContain(platform.id);
+      expect(seen).toContain(createdUsers[0]);
+      await expect(team.activity(platform.id, viewer)).rejects.toThrow(NotFoundException);
+    }
+    // Quem é da plataforma continua vendo todos
+    expect((await team.list(['SUPER_ADMIN', 'ADMIN'])).map((m) => m.id)).toContain(platform.id);
+    await expect(team.activity(platform.id, ['SUPER_ADMIN', 'ADMIN'])).resolves.toEqual([]);
+    // Nem tentando cadastrar o mesmo e-mail a tela conta de quem ele é
+    await expect(team.create({ name: 'OUTRO', email: platform.email! })).rejects.toThrow(/não pode ser usado/);
   });
 });
