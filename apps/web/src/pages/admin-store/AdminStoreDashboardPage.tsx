@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowDownRight, ArrowUpRight, Minus, Bike, ClipboardList, PackageOpen, Star, AlertTriangle, Users } from 'lucide-react';
-import { StoreOpenState, storePaymentLabels, StorePaymentMethod } from '@autowash/shared';
+import { StoreOpenState, StoreSaleChannel, StoreSalePayment, storeChannelLabels, storePaymentLabels } from '@autowash/shared';
 import { api } from '../../lib/api';
 import { formatPrice } from '../../lib/format';
 import { ChartCard, ColumnChart, RankedBars } from '../../components/charts';
@@ -236,12 +236,12 @@ export default function AdminStoreDashboardPage() {
             </ChartCard>
             <ChartCard title="Formas de pagamento" subtitle="Faturamento por forma de pagamento">
               <RankedBars
-                rows={data.payments.map((p) => ({ label: storePaymentLabels[p.label as StorePaymentMethod] ?? p.label, value: p.revenue, detail: `${p.count} pedidos` }))}
+                rows={data.payments.map((p) => ({ label: storePaymentLabels[p.label as StoreSalePayment] ?? p.label, value: p.revenue, detail: `${p.count} pedidos` }))}
                 color="var(--viz-1)"
                 format={formatPrice}
               />
               <p className="mt-3 text-xs text-ink-muted">
-                Entrega x retirada: {data.fulfillment.map((f) => `${f.label === 'PICKUP' ? 'retirada' : 'entrega'} ${f.count}`).join(' · ') || '—'}
+                Por onde vendeu: {data.fulfillment.map((f) => `${storeChannelLabels[f.label as StoreSaleChannel] ?? f.label} ${f.count}`).join(' · ') || '—'}
               </p>
             </ChartCard>
             <ChartCard title="Estoque" subtitle={`${data.stock.units} unidades · ${formatPrice(data.stock.valueCents)} parados em estoque (pelo custo)`}>

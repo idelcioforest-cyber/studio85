@@ -309,7 +309,8 @@ export class StoreCatalogService {
       const current = Number(product.stock_qty);
       const delta = input.type === 'PURCHASE' ? input.quantity : input.type === 'LOSS' ? -input.quantity : input.quantity - current;
       if (delta === 0) throw new BadRequestException('O estoque já está com essa quantidade.');
-      if (current + delta < 0) throw new BadRequestException(`Só há ${current} em estoque.`);
+      // Com o saldo negativo (vendeu no balcão mais do que o sistema tinha) a entrada continua valendo
+      if (input.type === 'LOSS' && current + delta < 0) throw new BadRequestException(`Só há ${current} em estoque.`);
       const movement = await this.move(tx, input.productId, {
         type: input.type,
         delta,
@@ -348,6 +349,15 @@ export class StoreCatalogService {
         orderId: m.orderId ?? null,
       },
     });
+  }
+
+  /** Devolve ao estoque o que uma venda baixou (pedido ou venda de balcão cancelados) */
+  async returnToStock(db: Db, orderId: string, reason: string, userId: string | null = null) {
+    const sold = await db.storeStockMovement.findMany({ where: { orderId, type: 'SALE' }, orderBy: { productId: 'asc' } });
+    for (const m of sold) {
+      await db.$queryRaw`SELECT id FROM store_products WHERE id = ${m.productId} FOR UPDATE`;
+      await this.move(db, m.productId, { type: 'CANCEL', delta: -m.quantity, orderId, reason, userId });
+    }
   }
 
   async movements(productId?: string) {

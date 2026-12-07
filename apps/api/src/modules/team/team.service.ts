@@ -23,6 +23,7 @@ const PAYMENT_METHOD: Record<string, string> = {
   DEBIT_CARD: 'cartão de débito',
   CASH: 'dinheiro',
 };
+const money = (cents: unknown) => `R$ ${((Number(cents) || 0) / 100).toFixed(2).replace('.', ',')}`;
 const STOCK_TYPE: Record<string, string> = { PURCHASE: 'entrada', LOSS: 'perda', ADJUSTMENT: 'contagem' };
 
 type UserWithRoles = { id: string; name: string; email: string | null; phone: string | null; status: string; mustChangePassword: boolean; createdAt: Date; roles: { role: { name: string } }[] };
@@ -64,6 +65,16 @@ const ACTIVITY_RULES: { re: RegExp; kind: 'car' | 'order' | 'product' | 'none'; 
     text: (c) => (c.body.isActive ? `Voltou ${c.product} para a vitrine` : `Tirou ${c.product} da vitrine`),
   },
   { re: /^POST \/admin\/store\/stock/, kind: 'product', text: (c) => `Lançou ${STOCK_TYPE[String(c.body.type)] ?? 'movimento'} de ${String(c.body.quantity ?? '')} em ${c.product}` },
+  { re: /^POST \/admin\/store\/register\/open/, kind: 'none', text: (c) => `Abriu o caixa da conveniência com ${money(c.body.openingCents)} de troco` },
+  {
+    re: /^POST \/admin\/store\/register\/movements/,
+    kind: 'none',
+    text: (c) => `${c.body.type === 'SUPPLY' ? 'Colocou' : 'Retirou'} ${money(c.body.amountCents)} ${c.body.type === 'SUPPLY' ? 'no' : 'do'} caixa da conveniência${c.body.reason ? ` (${String(c.body.reason)})` : ''}`,
+  },
+  { re: /^POST \/admin\/store\/register\/close/, kind: 'none', text: (c) => `Fechou o caixa da conveniência contando ${money(c.body.countedCents)}` },
+  // A trilha guarda só o começo do endereço: o "/cancel" do fim chega cortado
+  { re: /^POST \/admin\/store\/register\/sales\/[^/]+\/c/, kind: 'order', text: (c) => `Cancelou a venda ${c.order} do balcão${c.body.reason ? ` (${String(c.body.reason)})` : ''}` },
+  { re: /^POST \/admin\/store\/register\/sales$/, kind: 'none', text: (c) => `Vendeu ${money(c.body.expectedTotalCents)} no balcão` },
   { re: /^POST \/admin\/store\/pause/, kind: 'none', text: () => 'Pausou a loja' },
   { re: /^POST \/admin\/store\/resume/, kind: 'none', text: () => 'Reabriu a loja' },
   { re: /^(PUT|POST) \/admin\/store\/products/, kind: 'product', text: (c) => `Editou o produto ${c.product}` },

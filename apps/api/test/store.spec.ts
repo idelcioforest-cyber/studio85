@@ -9,6 +9,7 @@ import { StorePaymentsService } from '../src/modules/store/store-payments.servic
 import { StoreNotifyService } from '../src/modules/store/store-notify.service';
 import { PagarmePaymentsService } from '../src/modules/pagarme/pagarme-payments.service';
 import { StoreGeoService } from '../src/modules/store/store-geo.service';
+import { StoreRegisterService } from '../src/modules/store/store-register.service';
 import { DEFAULT_DELIVERY_PRICING, StoreDeliveryPricingSchema, deliveryFeeForDistance, formatKm, storeOpenState } from '@autowash/shared';
 
 describe('Tele por distância (cálculo e validação)', () => {
@@ -72,6 +73,8 @@ describe('Conveniência (pedido, estoque, cupom, idade e entrega)', () => {
         { provide: StoreNotifyService, useValue: { notify: () => undefined } },
         { provide: PagarmePaymentsService, useValue: { onPaymentChange: () => undefined } },
         { provide: StoreGeoService, useValue: fakeGeo },
+        // O caixa tem teste próprio (só existe um aberto por vez no banco)
+        { provide: StoreRegisterService, useValue: { recordAppOrder: async () => true } },
       ],
     }).compile();
     prisma = module.get(PrismaService);
@@ -198,9 +201,9 @@ describe('Conveniência (pedido, estoque, cupom, idade e entrega)', () => {
     await orders.dispatch(order.id, ids.courier);
     const code = (await prisma.storeOrder.findUniqueOrThrow({ where: { id: order.id } })).deliveryCode;
     const wrong = code === '0001' ? '0002' : '0001';
-    await expect(orders.deliver(order.id, { code: wrong, documentChecked: true }, 'COURIER', ids.courier)).rejects.toBeInstanceOf(BadRequestException);
-    await expect(orders.deliver(order.id, { code }, 'COURIER', ids.courier)).rejects.toBeInstanceOf(BadRequestException);
-    await orders.deliver(order.id, { code, documentChecked: true }, 'COURIER', ids.courier);
+    await expect(orders.deliver(order.id, { code: wrong, documentChecked: true }, 'COURIER', { courierId: ids.courier })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(orders.deliver(order.id, { code }, 'COURIER', { courierId: ids.courier })).rejects.toBeInstanceOf(BadRequestException);
+    await orders.deliver(order.id, { code, documentChecked: true }, 'COURIER', { courierId: ids.courier });
     const done = await prisma.storeOrder.findUniqueOrThrow({ where: { id: order.id } });
     expect(done.status).toBe('DELIVERED');
     expect(done.paidAt).not.toBeNull();

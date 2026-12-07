@@ -113,6 +113,7 @@ export default function AdminStoreOrdersPage() {
     }
   };
 
+  const [notice, setNotice] = useState<string | null>(null);
   const act = useMutation({
     mutationFn: ({ id, action, body }: { id: string; action: string; body?: unknown }) => api(`/admin/store/orders/${id}/${action}`, { method: 'POST', body }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin', 'store'] }),
@@ -144,6 +145,11 @@ export default function AdminStoreOrdersPage() {
       {act.error && (
         <p className="rounded-xl border border-danger/30 bg-danger/10 p-3 text-sm text-danger" role="alert">
           {act.error.message}
+        </p>
+      )}
+      {notice && (
+        <p className="rounded-xl border border-line bg-subtle p-3 text-sm text-ink" role="status">
+          {notice}
         </p>
       )}
       {isLoading && <p className="py-10 text-center text-sm text-ink-muted">Carregando pedidos…</p>}
@@ -196,7 +202,7 @@ export default function AdminStoreOrdersPage() {
         </p>
       )}
 
-      <OrderDetails order={open ? orders.find((o) => o.id === open.id) ?? open : null} couriers={data?.couriers ?? []} onClose={() => setOpen(null)} />
+      <OrderDetails order={open ? orders.find((o) => o.id === open.id) ?? open : null} couriers={data?.couriers ?? []} onClose={() => setOpen(null)} onNotice={setNotice} />
     </div>
   );
 }
@@ -316,7 +322,7 @@ function OrderCard({
 }
 
 /** Detalhes do pedido: itens, cliente, endereço, linha do tempo, comanda, concluir e cancelar com motivo */
-function OrderDetails({ order: o, couriers, onClose }: { order: AdminStoreOrder | null; couriers: Board['couriers']; onClose: () => void }) {
+function OrderDetails({ order: o, couriers, onClose, onNotice }: { order: AdminStoreOrder | null; couriers: Board['couriers']; onClose: () => void; onNotice: (message: string | null) => void }) {
   const queryClient = useQueryClient();
   const [reason, setReason] = useState('');
   const [cancelling, setCancelling] = useState(false);
@@ -330,8 +336,10 @@ function OrderDetails({ order: o, couriers, onClose }: { order: AdminStoreOrder 
   }, [o?.id]);
   const act = useMutation({
     mutationFn: ({ action, body }: { action: string; body?: unknown }) => api<{ message?: string }>(`/admin/store/orders/${o!.id}/${action}`, { method: 'POST', body }),
-    onSuccess: (_r, v) => {
+    onSuccess: (res, v) => {
       queryClient.invalidateQueries({ queryKey: ['admin', 'store'] });
+      // Ex.: entregue com o caixa fechado, o dinheiro não entra na conferência
+      if (v.action === 'deliver') onNotice(res.message ?? null);
       if (v.action === 'cancel' || v.action === 'deliver') onClose();
     },
   });

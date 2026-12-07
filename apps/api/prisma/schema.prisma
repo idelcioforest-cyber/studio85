@@ -1136,6 +1136,7 @@ enum StoreOrderStatus {
 enum StoreFulfillment {
   DELIVERY
   PICKUP
+  COUNTER // venda no balcão, pelo caixa
 }
 
 enum StorePaymentMethod {
@@ -1143,6 +1144,17 @@ enum StorePaymentMethod {
   CARD_ONLINE
   CASH // dinheiro na entrega ou na retirada
   CARD_ON_DELIVERY // maquininha na entrega ou na retirada
+  PIX_COUNTER // balcão: Pix da loja ou da maquininha
+  DEBIT_COUNTER // balcão: débito na maquininha
+  CREDIT_COUNTER // balcão: crédito na maquininha
+}
+
+enum StoreCashMovementType {
+  SALE // venda no balcão
+  APP_ORDER // pedido do app recebido na entrega ou na retirada
+  REFUND // venda cancelada: o valor sai do caixa
+  SUPPLY // reforço de troco
+  WITHDRAWAL // retirada de dinheiro (sangria)
 }
 
 enum StoreStockMovementType {
@@ -1306,7 +1318,10 @@ model StoreCourier {
 model StoreOrder {
   id                String             @id @default(uuid())
   code              String             @unique @db.VarChar(20) // Ex.: C85-7F3A2C
-  userId            String             @map("user_id")
+  // Cliente do app; vazio na venda de balcão
+  userId            String?            @map("user_id")
+  // Balcão: quem vendeu (equipe)
+  soldById          String?            @map("sold_by_id")
   status            StoreOrderStatus   @default(PLACED)
   fulfillment       StoreFulfillment
   paymentMethod     StorePaymentMethod @map("payment_method")
@@ -1358,12 +1373,13 @@ model StoreOrder {
   createdAt         DateTime           @default(now()) @map("created_at")
   updatedAt         DateTime           @updatedAt @map("updated_at")
 
-  user           User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
+  user           User?                @relation(fields: [userId], references: [id], onDelete: Restrict)
   courier        StoreCourier?        @relation(fields: [courierId], references: [id], onDelete: SetNull)
   coupon         Coupon?              @relation(fields: [couponId], references: [id], onDelete: SetNull)
   items          StoreOrderItem[]
   events         StoreOrderEvent[]
   stockMovements StoreStockMovement[]
+  cashMovements  StoreCashMovement[]
   paymentOrder   Order?
 
   @@index([userId])
@@ -1407,4 +1423,46 @@ model StoreOrderEvent {
 
   @@index([orderId, createdAt])
   @@map("store_order_events")
+}
+
+// Caixa da conveniência: da abertura (fundo de troco) ao fechamento (dinheiro contado x esperado)
+model StoreCashSession {
+  id            String    @id @default(uuid())
+  // 'OPEN' enquanto está aberto e vazio depois: o banco garante um caixa aberto por vez
+  openKey       String?   @unique @map("open_key") @db.VarChar(10)
+  openingCents  Int       @map("opening_cents")
+  openedById    String    @map("opened_by_id")
+  openedAt      DateTime  @default(now()) @map("opened_at")
+  closedById    String?   @map("closed_by_id")
+  closedAt      DateTime? @map("closed_at")
+  // Dinheiro que deveria ter na gaveta e o que foi contado no fechamento
+  expectedCents Int?      @map("expected_cents")
+  countedCents  Int?      @map("counted_cents")
+  closeNote     String?   @map("close_note") @db.VarChar(300)
+
+  movements StoreCashMovement[]
+
+  @@index([openedAt])
+  @@map("store_cash_sessions")
+}
+
+model StoreCashMovement {
+  id          String                @id @default(uuid())
+  sessionId   String                @map("session_id")
+  type        StoreCashMovementType
+  method      StorePaymentMethod
+  // Positivo entra, negativo sai
+  amountCents Int                   @map("amount_cents")
+  orderId     String?               @map("order_id")
+  // Quem lançou (equipe); vazio quando foi o entregador pelo link dele
+  userId      String?               @map("user_id")
+  reason      String?               @db.VarChar(160)
+  createdAt   DateTime              @default(now()) @map("created_at")
+
+  session StoreCashSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  order   StoreOrder?      @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([sessionId, createdAt])
+  @@index([orderId])
+  @@map("store_cash_movements")
 }

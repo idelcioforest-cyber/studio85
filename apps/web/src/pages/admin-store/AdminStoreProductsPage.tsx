@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Search, Pencil, Snowflake, Camera, Trash2, FolderCog, ArrowUp, ArrowDown, ZoomIn } from 'lucide-react';
 import { api, uploadFile } from '../../lib/api';
-import { formatPrice } from '../../lib/format';
+import { formatPrice, parsePriceInput as toCents } from '../../lib/format';
 import { CATEGORY_ICON_KEYS, categoryIcon } from '../../lib/store';
 import { Modal } from '../../components/Modal';
 import { useAuth } from '../../context/AuthContext';
@@ -49,10 +49,6 @@ interface AdminCategory {
   productCount: number;
 }
 
-const toCents = (v: string) => {
-  const n = Number(v.replace(/\./g, '').replace(',', '.'));
-  return Number.isFinite(n) && v.trim() !== '' ? Math.round(n * 100) : null;
-};
 const toMoney = (c: number | null | undefined) => (c == null ? '' : (c / 100).toFixed(2).replace('.', ','));
 
 /** Produtos da conveniência: vitrine, preço "de/por", custo e margem, estoque, +18, gelada, foto */
@@ -302,7 +298,10 @@ function ProductForm({ product, categories, onClose }: { product: AdminProduct |
     queryClient.invalidateQueries({ queryKey: ['store', 'catalog'] });
   };
   const save = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
+      // Valor que não dá para ler não pode virar "sem preço" calado
+      const unreadable = ([['Preço', f.price], ['Preço da oferta', f.promo], ['Custo', f.cost]] as const).find(([, v]) => v.trim() && toCents(v) == null);
+      if (unreadable) throw new Error(`${unreadable[0]} inválido: escreva como 7,90.`);
       const body = {
         categoryId: f.categoryId,
         name: f.name,

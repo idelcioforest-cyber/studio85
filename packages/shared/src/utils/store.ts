@@ -18,21 +18,33 @@ export type StoreOrderStatus = (typeof STORE_ORDER_STATUSES)[number];
 export const STORE_PAYMENT_METHODS = ['PIX_ONLINE', 'CARD_ONLINE', 'CASH', 'CARD_ON_DELIVERY'] as const;
 export type StorePaymentMethod = (typeof STORE_PAYMENT_METHODS)[number];
 
+/** Formas de pagamento no balcão, pelo caixa (a maquininha e o Pix são os da loja, fora do app) */
+export const STORE_COUNTER_PAYMENTS = ['CASH', 'PIX_COUNTER', 'DEBIT_COUNTER', 'CREDIT_COUNTER'] as const;
+export type StoreCounterPayment = (typeof STORE_COUNTER_PAYMENTS)[number];
+export type StoreSalePayment = StorePaymentMethod | StoreCounterPayment;
+
 export const STORE_FULFILLMENTS = ['DELIVERY', 'PICKUP'] as const;
 export type StoreFulfillment = (typeof STORE_FULFILLMENTS)[number];
 
-export const storePaymentLabels: Record<StorePaymentMethod, string> = {
+/** Por onde a venda saiu: os dois jeitos do app e o balcão */
+export type StoreSaleChannel = StoreFulfillment | 'COUNTER';
+export const storeChannelLabels: Record<StoreSaleChannel, string> = { DELIVERY: 'Entrega', PICKUP: 'Retirada', COUNTER: 'Balcão' };
+
+export const storePaymentLabels: Record<StoreSalePayment, string> = {
   PIX_ONLINE: 'Pix pelo app',
   CARD_ONLINE: 'Cartão pelo app',
   CASH: 'Dinheiro',
   CARD_ON_DELIVERY: 'Cartão na maquininha',
+  PIX_COUNTER: 'Pix no balcão',
+  DEBIT_COUNTER: 'Débito no balcão',
+  CREDIT_COUNTER: 'Crédito no balcão',
 };
 
 /** Pago pelo app: o pedido só vai para a loja depois que o pagamento é confirmado */
-export const isOnlineStorePayment = (method: StorePaymentMethod) => method === 'PIX_ONLINE' || method === 'CARD_ONLINE';
+export const isOnlineStorePayment = (method: StoreSalePayment) => method === 'PIX_ONLINE' || method === 'CARD_ONLINE';
 
 /** Etapa do pedido em palavras do cliente (na retirada algumas etapas mudam) */
-export function storeStatusLabel(status: StoreOrderStatus, fulfillment: StoreFulfillment = 'DELIVERY'): string {
+export function storeStatusLabel(status: StoreOrderStatus, fulfillment: StoreSaleChannel = 'DELIVERY'): string {
   switch (status) {
     case 'AWAITING_PAYMENT':
       return 'Aguardando pagamento';
@@ -45,7 +57,7 @@ export function storeStatusLabel(status: StoreOrderStatus, fulfillment: StoreFul
     case 'OUT_FOR_DELIVERY':
       return 'Saiu para entrega';
     case 'DELIVERED':
-      return fulfillment === 'PICKUP' ? 'Retirado' : 'Entregue';
+      return fulfillment === 'COUNTER' ? 'Vendido no balcão' : fulfillment === 'PICKUP' ? 'Retirado' : 'Entregue';
     case 'CANCELLED':
       return 'Cancelado';
   }

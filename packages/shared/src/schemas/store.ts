@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { STORE_FULFILLMENTS, STORE_PAYMENT_METHODS } from '../utils/store';
+import { STORE_COUNTER_PAYMENTS, STORE_FULFILLMENTS, STORE_PAYMENT_METHODS } from '../utils/store';
 
 const TIME_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
@@ -273,3 +273,41 @@ export const StoreOrdersQuerySchema = z.object({
   date: z.string().regex(DATE_REGEX).optional(),
 });
 export type StoreOrdersQueryInput = z.infer<typeof StoreOrdersQuerySchema>;
+
+// ---------------------------------------------------------------- caixa (balcão)
+
+/** Teto de um valor digitado no caixa: pega o zero a mais antes de virar diferença no fechamento */
+const registerCents = (label: string) => z.number({ error: `Informe ${label}` }).int(`${label} inválido`).max(5_000_000, `${label} muito alto: confira os zeros`);
+
+export const StoreRegisterOpenSchema = z.object({ openingCents: registerCents('o fundo de troco').min(0, 'O fundo de troco não pode ser negativo') });
+export type StoreRegisterOpenInput = z.infer<typeof StoreRegisterOpenSchema>;
+
+/** Reforço de troco (entra) ou retirada de dinheiro (sai); a retirada pede o motivo */
+export const StoreRegisterMovementSchema = z
+  .object({
+    type: z.enum(['SUPPLY', 'WITHDRAWAL'], { error: 'Escolha reforço ou retirada' }),
+    amountCents: registerCents('o valor').min(1, 'Informe o valor'),
+    reason: optionalText(160),
+  })
+  .refine((m) => m.type !== 'WITHDRAWAL' || (m.reason ?? '').length >= 3, { message: 'Diga para que foi a retirada', path: ['reason'] });
+export type StoreRegisterMovementInput = z.infer<typeof StoreRegisterMovementSchema>;
+
+export const StoreRegisterCloseSchema = z.object({
+  countedCents: registerCents('o dinheiro contado').min(0, 'O dinheiro contado não pode ser negativo'),
+  note: optionalText(300),
+});
+export type StoreRegisterCloseInput = z.infer<typeof StoreRegisterCloseSchema>;
+
+export const StoreCounterSaleSchema = z.object({
+  // Gerado na tela: repetir o envio (clique duplo, internet caindo) não registra a venda duas vezes
+  saleId: z.string().uuid('Venda inválida'),
+  items: z.array(StoreCartItemSchema).min(1, 'Coloque um produto na venda').max(100, 'Venda com itens demais'),
+  paymentMethod: z.enum(STORE_COUNTER_PAYMENTS, { error: 'Escolha a forma de pagamento' }),
+  // Total mostrado ao cliente: se o preço mudou no meio da venda, o servidor avisa em vez de cobrar diferente
+  expectedTotalCents: z.number().int().min(0),
+  discountCents: cents('o desconto').default(0),
+  // Dinheiro: quanto o cliente entregou (para o troco)
+  receivedCents: registerCents('o valor recebido').min(0).optional().nullable(),
+  ageConfirmed: z.boolean().optional(),
+});
+export type StoreCounterSaleInput = z.infer<typeof StoreCounterSaleSchema>;

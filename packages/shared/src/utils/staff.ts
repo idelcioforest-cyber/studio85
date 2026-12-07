@@ -42,12 +42,15 @@ export const EMPLOYEE_ACCESS: { area: string; can: string[]; cannot: string[] }[
   {
     area: 'Conveniência',
     can: [
+      'Caixa: abrir, vender no balcão, reforçar o troco, retirar dinheiro com motivo e fechar contando a gaveta',
       'Pedidos: aceitar, separar, despachar, entregar, cancelar e imprimir',
       'Pausar a loja quando estiver cheio',
       'Tirar da vitrine o produto que acabou e voltar quando chegar',
       'Estoque: dar entrada de mercadoria, lançar perda e fazer contagem',
     ],
     cannot: [
+      'Dar desconto ou cancelar uma venda do balcão',
+      'Ver quanto deveria ter na gaveta, a diferença do fechamento e os caixas anteriores',
       'Criar ou editar produtos, preços, ofertas e categorias',
       'Ver o painel de vendas, o custo e a margem dos produtos',
       'Mudar taxas de entrega, entregadores, cupons e ajustes da loja',

@@ -69,15 +69,18 @@ export function useMinutesSince(iso: string | null) {
   return iso ? Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60_000)) : 0;
 }
 
+export const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+
 /**
- * Comanda para impressora térmica (80 mm; em 58 mm a impressora reduz): itens, endereço, pagamento,
- * troco, aviso de documento (+18) e o código de entrega para o entregador conferir.
+ * Abre a impressão numa janela própria, no formato da impressora térmica (80 mm; em 58 mm ela reduz).
+ * Quem manda imprimir é esta página: a política de segurança do site não deixa a janela nova rodar script.
+ * Devolve false se o navegador bloqueou a janela.
  */
-export function printTicket(o: AdminStoreOrder, storeName: string) {
-  const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-  const a = o.address;
-  const pay = paymentSummary(o).text;
-  const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Comanda ${esc(o.code)}</title>
+export function printReceiptPaper(title: string, body: string): boolean {
+  const win = window.open('', '_blank', 'width=420,height=640');
+  if (!win) return false;
+  win.document.open();
+  win.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
 <style>
   @page { size: 80mm auto; margin: 3mm; }
   * { box-sizing: border-box; }
@@ -87,8 +90,24 @@ export function printTicket(o: AdminStoreOrder, storeName: string) {
   hr { border: 0; border-top: 1px dashed #000; margin: 6px 0; }
   table { width: 100%; border-collapse: collapse; } td { vertical-align: top; padding: 1px 0; } td.r { text-align: right; white-space: nowrap; }
   .alert { border: 2px solid #000; padding: 4px; text-align: center; font-weight: 700; margin: 6px 0; }
-</style></head><body>
-<h1>${esc(storeName)}</h1>
+</style></head><body>${body}</body></html>`);
+  win.document.close();
+  win.onafterprint = () => win.close();
+  setTimeout(() => {
+    win.focus();
+    win.print();
+  }, 150);
+  return true;
+}
+
+/** Comanda do pedido: itens, endereço, pagamento, troco e aviso de documento (+18) */
+export function printTicket(o: AdminStoreOrder, storeName: string) {
+  const esc = escapeHtml;
+  const a = o.address;
+  const pay = paymentSummary(o).text;
+  return printReceiptPaper(
+    `Comanda ${o.code}`,
+    `<h1>${esc(storeName)}</h1>
 <p class="c">${new Date(o.placedAt ?? o.createdAt).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</p>
 <p class="c big">${esc(o.code)}</p>
 <p class="c b">${o.fulfillment === 'PICKUP' ? 'RETIRADA NO BALCÃO' : 'ENTREGA'}</p>
@@ -109,15 +128,8 @@ ${o.fulfillment === 'DELIVERY' ? `<tr><td>Entrega</td><td class="r">${o.delivery
 ${!o.paid && o.paymentMethod === 'CASH' && o.changeForCents ? `<p>Cliente paga com ${formatPrice(o.changeForCents)}</p>` : ''}
 ${o.hasAgeRestricted ? `<div class="alert">* BEBIDA ALCOÓLICA<br>CONFERIR DOCUMENTO COM FOTO</div>` : ''}
 ${o.notes ? `<hr><p class="b">Obs.: ${esc(o.notes)}</p>` : ''}
-${o.fulfillment === 'DELIVERY' ? `<hr><p class="c">Peça ao cliente o código de entrega<br>(não está impresso aqui)</p>` : ''}
-<script>window.onload = () => { window.print(); setTimeout(() => window.close(), 300); };</script>
-</body></html>`;
-  const win = window.open('', '_blank', 'width=420,height=640');
-  if (!win) return false;
-  win.document.open();
-  win.document.write(html);
-  win.document.close();
-  return true;
+${o.fulfillment === 'DELIVERY' ? `<hr><p class="c">Peça ao cliente o código de entrega<br>(não está impresso aqui)</p>` : ''}`,
+  );
 }
 
 /** Situação da loja e os botões de pausar/abrir (painel, quadro e ajustes) */

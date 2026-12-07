@@ -138,7 +138,8 @@ export class StoreDashboardService {
     };
 
     // Clientes novos (primeiro pedido válido no período) x que voltaram
-    const userIds = [...new Set(valid.map((o) => o.userId))];
+    // (a venda de balcão não tem cliente identificado e fica fora desta conta)
+    const userIds = [...new Set(valid.map((o) => o.userId).filter((id): id is string => Boolean(id)))];
     const earlier = userIds.length
       ? await this.prisma.storeOrder.findMany({
           where: { userId: { in: userIds }, status: { not: 'CANCELLED' }, placedAt: { lt: current.start } },
@@ -149,6 +150,7 @@ export class StoreDashboardService {
     const returning = new Set(earlier.map((e) => e.userId));
     const spent = new Map<string, { name: string; count: number; revenue: number }>();
     for (const o of valid) {
+      if (!o.userId) continue;
       const row = spent.get(o.userId) ?? { name: o.customerName, count: 0, revenue: 0 };
       row.count += 1;
       row.revenue += o.totalCents;

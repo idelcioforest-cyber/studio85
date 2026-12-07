@@ -64,6 +64,7 @@ import AdminStoreDashboardPage from './pages/admin-store/AdminStoreDashboardPage
 import AdminStoreOrdersPage from './pages/admin-store/AdminStoreOrdersPage';
 import AdminStoreProductsPage from './pages/admin-store/AdminStoreProductsPage';
 import AdminStoreStockPage from './pages/admin-store/AdminStoreStockPage';
+import AdminStoreRegisterPage from './pages/admin-store/AdminStoreRegisterPage';
 import AdminStoreDeliveryPage from './pages/admin-store/AdminStoreDeliveryPage';
 import AdminStoreCouponsPage from './pages/admin-store/AdminStoreCouponsPage';
 import AdminStoreSettingsPage from './pages/admin-store/AdminStoreSettingsPage';
@@ -155,6 +156,7 @@ function Shell() {
   let navLinks: NavItem[];
   if (storeModule && isEmployee) {
     navLinks = [
+      { to: '/admin/loja/caixa', label: 'Caixa', shortLabel: 'Caixa', icon: DollarSign },
       { to: '/admin/loja/pedidos', label: 'Pedidos', shortLabel: 'Pedidos', icon: Receipt },
       { to: '/admin/loja/produtos', label: 'Produtos', shortLabel: 'Produtos', icon: Package },
       { to: '/admin/loja/estoque', label: 'Estoque', shortLabel: 'Estoque', icon: Boxes },
@@ -162,6 +164,7 @@ function Shell() {
   } else if (storeModule) {
     navLinks = [
       { to: '/admin/loja', label: 'Painel', shortLabel: 'Painel', icon: BarChart3 },
+      { to: '/admin/loja/caixa', label: 'Caixa', shortLabel: 'Caixa', icon: DollarSign },
       { to: '/admin/loja/pedidos', label: 'Pedidos', shortLabel: 'Pedidos', icon: Receipt },
       { to: '/admin/loja/produtos', label: 'Produtos', shortLabel: 'Produtos', icon: Package },
       { to: '/admin/loja/estoque', label: 'Estoque', shortLabel: 'Estoque', icon: Boxes },
@@ -326,10 +329,10 @@ function Shell() {
               <span className="hidden text-xs font-medium text-ink-muted sm:inline">
                 {isEmployee
                   ? storeModule
-                    ? 'Pedidos, vitrine e estoque da conveniência'
+                    ? 'Caixa, pedidos, vitrine e estoque da conveniência'
                     : 'Pátio e caixa da estética automotiva'
                   : storeModule
-                    ? 'Produtos, pedidos, entregas e vendas da conveniência'
+                    ? 'Caixa, pedidos, produtos, entregas e vendas da conveniência'
                     : 'Agenda, pátio e caixa da estética automotiva'}
               </span>
             </div>
@@ -350,6 +353,7 @@ function Shell() {
           <Route path="/admin/assinaturas" element={adminOnly(<AdminAssinaturasPage />)} />
           <Route path="/admin/avisos" element={adminOnly(<AdminAvisosPage />)} />
           <Route path="/admin/loja" element={isEmployee ? <Navigate to="/admin/loja/pedidos" replace /> : adminOnly(<AdminStoreDashboardPage />)} />
+          <Route path="/admin/loja/caixa" element={staffOnly(<AdminStoreRegisterPage />)} />
           <Route path="/admin/loja/pedidos" element={staffOnly(<AdminStoreOrdersPage />)} />
           <Route path="/admin/loja/produtos" element={staffOnly(<AdminStoreProductsPage />)} />
           <Route path="/admin/loja/estoque" element={staffOnly(<AdminStoreStockPage />)} />
@@ -384,9 +388,10 @@ function Shell() {
 
       <nav
         aria-label="Navegação inferior"
-        className={`fixed bottom-0 left-0 right-0 z-40 flex items-stretch justify-around border-t border-line bg-surface/95 px-1 pb-[env(safe-area-inset-bottom)] backdrop-blur ${
-          wideNav ? 'xl:hidden' : 'lg:hidden'
-        }`}
+        // Muitos itens (dono na conveniência): o menu rola para o lado em vez de espremer os nomes
+        className={`fixed bottom-0 left-0 right-0 z-40 flex items-stretch border-t border-line bg-surface/95 px-1 pb-[env(safe-area-inset-bottom)] backdrop-blur ${
+          navLinks.length > 7 ? 'no-scrollbar overflow-x-auto [&>*]:min-w-[4rem]' : 'justify-around'
+        } ${wideNav ? 'xl:hidden' : 'lg:hidden'}`}
       >
         {navLinks.map((item) => (
           <NavLink

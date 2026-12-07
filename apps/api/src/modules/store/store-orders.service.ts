@@ -31,6 +31,8 @@ import { StoreConfigService } from './store-config.service';
 import { StoreCatalogService } from './store-catalog.service';
 import { StorePaymentsService } from './store-payments.service';
 import { StoreNotifyService } from './store-notify.service';
+import { StoreRegisterService } from './store-register.service';
+import { generateStoreOrderCode } from './store-code.util';
 
 type Actor = 'CUSTOMER' | 'STORE' | 'COURIER' | 'SYSTEM';
 
@@ -86,6 +88,7 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
     private payments: StorePaymentsService,
     private pagarme: PagarmePaymentsService,
     private notifier: StoreNotifyService,
+    private register: StoreRegisterService,
   ) {}
 
   onModuleInit() {
@@ -315,7 +318,7 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
 
         const created = await tx.storeOrder.create({
           data: {
-            code: await this.generateCode(tx),
+            code: await generateStoreOrderCode(tx),
             userId,
             status: online ? 'AWAITING_PAYMENT' : 'PLACED',
             fulfillment: input.fulfillment,
@@ -466,6 +469,8 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
     const end = new Date(start.getTime() + 86_400_000);
     const orders = await this.prisma.storeOrder.findMany({
       where: {
+        // A venda de balcão não passa pelo quadro: fica no Caixa
+        fulfillment: { not: 'COUNTER' },
         OR: [
           { status: { in: OPEN_STATUSES } },
           { status: 'AWAITING_PAYMENT', createdAt: { gte: new Date(Date.now() - UNPAID_TIMEOUT_MS) } },
@@ -538,7 +543,7 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
    * Concluir: na entrega, o código de 4 dígitos do cliente (o dono pode concluir sem ele);
    * com bebida alcoólica, documento conferido. Pagamento na entrega fica registrado como recebido.
    */
-  async deliver(id: string, input: StoreDeliverInput, actor: Actor, courierId?: string) {
+  async deliver(id: string, input: StoreDeliverInput, actor: Actor, { courierId, userId }: { courierId?: string; userId?: string } = {}) {
     const order = await this.prisma.storeOrder.findUnique({ where: { id } });
     if (!order || (courierId && order.courierId !== courierId)) throw new NotFoundException('Pedido não encontrado.');
     const from: StoreOrderStatus[] = order.fulfillment === 'PICKUP' ? ['READY', 'ACCEPTED'] : ['OUT_FOR_DELIVERY'];
@@ -570,6 +575,15 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
       actor,
     );
     this.notifier.notify('DELIVERED', id);
+    // Recebido agora (dinheiro ou maquininha): entra na conferência do caixa
+    if (!order.paidAt) {
+      const reason = `${order.fulfillment === 'PICKUP' ? 'Retirada' : 'Entrega'} ${order.code}${actor === 'COURIER' ? ' · recebido pelo entregador' : ''}`;
+      const recorded = await this.register.recordAppOrder(order, reason, userId ?? null).catch((error) => {
+        this.logger.error(`O pedido ${order.code} foi entregue, mas não entrou no caixa: ${(error as Error).message}`);
+        return false;
+      });
+      if (!recorded && actor === 'STORE') return { success: true, message: `Pedido concluído, mas ${money(order.totalCents)} ficaram fora do caixa. Confira se ele está aberto.` };
+    }
     return { success: true, message: 'Pedido concluído.' };
   }
 
@@ -585,14 +599,8 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
         data: { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: reason.slice(0, 160), cancelledBy: actor, courierLat: null, courierLng: null, courierLocationAt: null },
       });
       if (!moved.count) throw new ConflictException('O pedido mudou de etapa. Atualize a tela.');
-      const order = await tx.storeOrder.findUniqueOrThrow({ where: { id }, include: { items: true } });
-      for (const item of order.items) {
-        if (!item.productId) continue;
-        const sold = await tx.storeStockMovement.findFirst({ where: { orderId: id, productId: item.productId, type: 'SALE' } });
-        if (!sold) continue;
-        await tx.$queryRaw`SELECT id FROM store_products WHERE id = ${item.productId} FOR UPDATE`;
-        await this.catalog.move(tx, item.productId, { type: 'CANCEL', delta: item.quantity, orderId: id, reason: `Pedido ${order.code} cancelado` });
-      }
+      const order = await tx.storeOrder.findUniqueOrThrow({ where: { id } });
+      await this.catalog.returnToStock(tx, id, `Pedido ${order.code} cancelado`);
       await tx.storeOrderEvent.create({ data: { orderId: id, status: 'CANCELLED', message: `Cancelado: ${reason}`.slice(0, 200), actor } });
       return order;
     });
@@ -652,7 +660,7 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
 
   async courierDeliver(token: string, id: string, input: StoreDeliverInput) {
     const courier = await this.config.courierByToken(token);
-    return this.deliver(id, { code: input.code, documentChecked: input.documentChecked }, 'COURIER', courier.id);
+    return this.deliver(id, { code: input.code, documentChecked: input.documentChecked }, 'COURIER', { courierId: courier.id });
   }
 
   /** Não deu para entregar: o pedido volta para a loja decidir (tentar de novo ou cancelar) */
@@ -875,13 +883,5 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
       const code = String(crypto.randomInt(0, 10000)).padStart(4, '0');
       if (!TRIVIAL_CODES.has(code)) return code;
     }
-  }
-
-  private async generateCode(db: Prisma.TransactionClient): Promise<string> {
-    for (let attempt = 0; attempt < 10; attempt++) {
-      const code = `C85-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-      if (!(await db.storeOrder.findUnique({ where: { code }, select: { id: true } }))) return code;
-    }
-    throw new ConflictException('Não foi possível gerar o código do pedido. Tente de novo.');
   }
 }

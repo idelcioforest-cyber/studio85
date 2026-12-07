@@ -109,8 +109,8 @@ export class StoreAdminController {
 
   @Roles(...OPERATION)
   @Post('orders/:id/deliver')
-  deliver(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodValidationPipe(StoreDeliverSchema)) body: StoreDeliverInput) {
-    return this.orders.deliver(id, body, 'STORE');
+  deliver(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodValidationPipe(StoreDeliverSchema)) body: StoreDeliverInput) {
+    return this.orders.deliver(id, body, 'STORE', { userId: user.id });
   }
 
   @Roles(...OPERATION)
