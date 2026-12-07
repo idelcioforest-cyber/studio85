@@ -43,13 +43,17 @@
     "multer": "^2.5.0",
     "qs": "^6.17.1",
     "lodash": "^4.18.1",
+    "js-yaml@^3": "^3.15.3",
     "js-yaml@^4": "^4.3.2",
     "picomatch@^4": "^4.0.7",
-    "glob@^10": "^10.5.0",
+    "glob": "^14.0.6",
     "tmp": "^0.2.7",
     "ajv@^8": "^8.20.0",
     "webpack": "^5.112.2",
     "js-yaml@^5": "^5.5.0",
+    "cross-spawn": "^7.1.1",
+    "minimatch": "^11.0.8",
+    "terser": "^5.51.3",
     "tailwindcss": {
       "postcss-selector-parser": "^7.1.6"
     },
@@ -57,21 +61,21 @@
       "postcss-selector-parser": "^7.1.6"
     },
     "workbox-build": {
-      "glob": "^14.0.2",
+      "glob": "^14.0.6",
       "@trickfilm400/rollup-plugin-off-main-thread": "^4.0.0"
     },
     "@jest/reporters": {
-      "glob": "^14.0.2"
+      "glob": "^14.0.6"
     },
     "jest-config": {
-      "glob": "^14.0.2"
+      "glob": "^14.0.6"
     },
     "jest-runtime": {
-      "glob": "^14.0.2"
+      "glob": "^14.0.6"
     },
     "test-exclude": {
-      "glob": "^14.0.2",
-      "minimatch": "^11.0.1"
+      "glob": "^14.0.6",
+      "minimatch": "^11.0.8"
     }
   }
 }
