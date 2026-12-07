@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { barcodeKey } from '@autowash/shared';
 import { Plus, Search, Pencil, Snowflake, Camera, Trash2, FolderCog, ArrowUp, ArrowDown, ZoomIn } from 'lucide-react';
 import { api, uploadFile } from '../../lib/api';
 import { formatPrice, parsePriceInput as toCents } from '../../lib/format';
-import { CATEGORY_ICON_KEYS, categoryIcon } from '../../lib/store';
+import { CATEGORY_ICON_KEYS, categoryIcon, foldText } from '../../lib/store';
 import { Modal } from '../../components/Modal';
 import { useAuth } from '../../context/AuthContext';
+import { BarcodeCamera, BarcodeCameraButton } from '../../components/store/BarcodeCamera';
 import { ProductVisual } from '../../components/store/StoreUI';
 
 interface AdminProduct {
@@ -49,6 +52,32 @@ interface AdminCategory {
   productCount: number;
 }
 
+/** Resposta da leitura do código: já é da loja, achado na base mundial, desconhecido ou base fora do ar */
+type BarcodeLookup =
+  | { status: 'REGISTERED'; product: { id: string; name: string; unitLabel: string | null } }
+  | { status: 'FOUND'; name: string; unitLabel: string | null; isAgeRestricted: boolean; hasPhoto: boolean; source: string }
+  | { status: 'UNKNOWN' }
+  | { status: 'UNAVAILABLE' };
+
+const isBarcode = (code: string) => /^\d{8,14}$/.test(code.trim());
+const fullName = (p: { name: string; unitLabel: string | null }) => [p.name, p.unitLabel].filter(Boolean).join(' · ');
+
+/** Produtos ainda sem código com nome parecido: quem lê um código novo pode estar com um deles na mão */
+function similarWithoutCode(products: AdminProduct[], name: string) {
+  const words = (text: string) => foldText(text).split(/[^a-z0-9]+/).filter((w) => w.length > 2);
+  const typed = new Set(words(name));
+  return products
+    .filter((p) => !p.barcode)
+    .map((p) => {
+      const own = words(p.name);
+      return { p, match: own.length ? own.filter((w) => typed.has(w)).length / own.length : 0 };
+    })
+    .filter((x) => x.match > 0.5)
+    .sort((a, b) => b.match - a.match)
+    .slice(0, 3)
+    .map((x) => x.p);
+}
+
 const toMoney = (c: number | null | undefined) => (c == null ? '' : (c / 100).toFixed(2).replace('.', ','));
 
 /** Produtos da conveniência: vitrine, preço "de/por", custo e margem, estoque, +18, gelada, foto */
@@ -60,9 +89,12 @@ export default function AdminStoreProductsPage() {
   const [category, setCategory] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [editing, setEditing] = useState<AdminProduct | 'new' | null>(null);
+  // Código lido que o formulário já abre preenchido (vindo do caixa ou de um produto parecido)
+  const [code, setCode] = useState('');
+  const [params, setParams] = useSearchParams();
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const { data: products = [], isLoading } = useQuery({ queryKey: ['admin', 'store', 'products'], queryFn: () => api<AdminProduct[]>('/admin/store/products') });
-  const { data: categories = [] } = useQuery({ queryKey: ['admin', 'store', 'categories'], queryFn: () => api<AdminCategory[]>('/admin/store/categories') });
+  const { data: categories = [], isSuccess: categoriesReady } = useQuery({ queryKey: ['admin', 'store', 'categories'], queryFn: () => api<AdminCategory[]>('/admin/store/categories') });
 
   const toggle = useMutation({
     mutationFn: ({ id, isActive }: { id: string; isActive: boolean }) => api(`/admin/store/products/${id}/active`, { method: 'PATCH', body: { isActive } }),
@@ -71,6 +103,22 @@ export default function AdminStoreProductsPage() {
       queryClient.invalidateQueries({ queryKey: ['store', 'catalog'] });
     },
   });
+
+  const openForm = (product: AdminProduct | 'new' | null, barcode = '') => {
+    setCode(barcode);
+    setEditing(product);
+  };
+  // O caixa manda para cá o código que não achou (ou o produto sem preço)
+  const incoming = params.get('codigo');
+  useEffect(() => {
+    if (!incoming || isLoading || !categoriesReady) return;
+    if (isAdmin && isBarcode(incoming)) {
+      const known = products.find((p) => p.barcode && barcodeKey(p.barcode) === barcodeKey(incoming));
+      openForm(known ?? 'new', known ? '' : incoming);
+    }
+    setParams({}, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [incoming, isLoading, categoriesReady]);
 
   const visible = useMemo(() => {
     const t = term.trim().toLowerCase();
@@ -106,7 +154,7 @@ export default function AdminStoreProductsPage() {
             <FolderCog className="h-4 w-4" aria-hidden="true" />
             Categorias
           </button>
-          <button type="button" onClick={() => setEditing('new')} className="btn-primary" disabled={categories.length === 0}>
+          <button type="button" onClick={() => openForm('new')} className="btn-primary" disabled={categories.length === 0}>
             <Plus className="h-4 w-4" aria-hidden="true" />
             Novo produto
           </button>
@@ -201,7 +249,7 @@ export default function AdminStoreProductsPage() {
             </div>
             <div className="flex flex-col items-end justify-between gap-2">
               {isAdmin ? (
-                <button type="button" onClick={() => setEditing(p)} className="btn-secondary px-2.5 py-1.5 text-xs" aria-label={`Editar ${p.name}`}>
+                <button type="button" onClick={() => openForm(p)} className="btn-secondary px-2.5 py-1.5 text-xs" aria-label={`Editar ${p.name}`}>
                   <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                   Editar
                 </button>
@@ -211,7 +259,7 @@ export default function AdminStoreProductsPage() {
               {p.priceCents < 1 ? (
                 // Sem preço não vai para a vitrine: o dono abre, coloca o preço e liga
                 isAdmin ? (
-                  <button type="button" onClick={() => setEditing(p)} className="text-xs font-semibold text-accent-text underline underline-offset-2" aria-label={`Pôr preço em ${p.name}`}>
+                  <button type="button" onClick={() => openForm(p)} className="text-xs font-semibold text-accent-text underline underline-offset-2" aria-label={`Pôr preço em ${p.name}`}>
                     Pôr preço
                   </button>
                 ) : (
@@ -234,17 +282,31 @@ export default function AdminStoreProductsPage() {
       </ul>
       {!isLoading && visible.length === 0 && <p className="card p-10 text-center text-sm text-ink-muted">Nenhum produto com esse filtro.</p>}
 
-      {isAdmin && <ProductForm product={editing} categories={categories} onClose={() => setEditing(null)} />}
+      {isAdmin && <ProductForm product={editing} initialBarcode={code} products={products} categories={categories} onOpen={openForm} onClose={() => openForm(null)} />}
       {isAdmin && <CategoriesModal open={categoriesOpen} categories={categories} onClose={() => setCategoriesOpen(false)} />}
     </div>
   );
 }
 
-function ProductForm({ product, categories, onClose }: { product: AdminProduct | 'new' | null; categories: AdminCategory[]; onClose: () => void }) {
+function ProductForm({
+  product,
+  initialBarcode,
+  products,
+  categories,
+  onOpen,
+  onClose,
+}: {
+  product: AdminProduct | 'new' | null;
+  initialBarcode: string;
+  products: AdminProduct[];
+  categories: AdminCategory[];
+  onOpen: (product: AdminProduct, barcode?: string) => void;
+  onClose: () => void;
+}) {
   const queryClient = useQueryClient();
   const editing = product && product !== 'new' ? product : null;
   const blank = {
-    categoryId: categories[0]?.id ?? '',
+    categoryId: '',
     name: '',
     description: '',
     unitLabel: '',
@@ -264,7 +326,23 @@ function ProductForm({ product, categories, onClose }: { product: AdminProduct |
   };
   const [f, setF] = useState(blank);
   const [current, setCurrent] = useState<AdminProduct | null>(null);
+  const [camera, setCamera] = useState(false);
+  const lookup = useMutation({
+    mutationFn: (barcode: string) => api<BarcodeLookup>(`/admin/store/products/barcode/${barcode}`),
+    onSuccess: (res) => {
+      // Cadastro novo: preenche só o que está vazio. Na edição a base serve para conferir, não troca nada.
+      if (res.status !== 'FOUND' || editing) return;
+      setF((x) => ({ ...x, name: x.name.trim() || res.name, unitLabel: x.unitLabel.trim() || (res.unitLabel ?? ''), isAgeRestricted: x.isAgeRestricted || res.isAgeRestricted }));
+    },
+  });
+  const readCode = (barcode: string) => {
+    setF((x) => ({ ...x, barcode }));
+    if (isBarcode(barcode)) lookup.mutate(barcode.trim());
+  };
   useEffect(() => {
+    lookup.reset();
+    setCamera(false);
+    if (product && initialBarcode) lookup.mutate(initialBarcode);
     setCurrent(editing);
     setF(
       editing
@@ -277,7 +355,7 @@ function ProductForm({ product, categories, onClose }: { product: AdminProduct |
             price: editing.priceCents > 0 ? toMoney(editing.priceCents) : '',
             promo: toMoney(editing.promoPriceCents),
             cost: toMoney(editing.costCents),
-            barcode: editing.barcode ?? '',
+            barcode: initialBarcode || (editing.barcode ?? ''),
             minStock: String(editing.minStock),
             maxPerOrder: editing.maxPerOrder ? String(editing.maxPerOrder) : '',
             initialStock: '',
@@ -288,11 +366,13 @@ function ProductForm({ product, categories, onClose }: { product: AdminProduct |
             isActive: editing.isActive,
             tint: editing.tint ?? '#f59e0b',
           }
-        : blank,
+        : { ...blank, barcode: initialBarcode },
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [product]);
 
+  // A resposta só vale para o código que está no campo
+  const found = lookup.data && lookup.variables === f.barcode.trim() ? lookup.data : null;
   const done = () => {
     queryClient.invalidateQueries({ queryKey: ['admin', 'store'] });
     queryClient.invalidateQueries({ queryKey: ['store', 'catalog'] });
@@ -327,12 +407,20 @@ function ProductForm({ product, categories, onClose }: { product: AdminProduct |
     },
     onSuccess: (res) => {
       done();
-      if (editing) onClose();
-      else setCurrent({ ...(res.product as AdminProduct) });
+      if (editing) return onClose();
+      setCurrent({ ...(res.product as AdminProduct) });
+      if (res.product.barcode && found?.status === 'FOUND' && found.hasPhoto) photoFromCode.mutate(res.product.id);
     },
   });
   const upload = useMutation({
     mutationFn: (file: File) => uploadFile<{ product: AdminProduct }>(`/admin/store/products/${current!.id}/image`, file),
+    onSuccess: (res) => {
+      setCurrent(res.product);
+      done();
+    },
+  });
+  const photoFromCode = useMutation({
+    mutationFn: (id: string) => api<{ product: AdminProduct }>(`/admin/store/products/${id}/image/from-barcode`, { method: 'POST' }),
     onSuccess: (res) => {
       setCurrent(res.product);
       done();
@@ -361,13 +449,14 @@ function ProductForm({ product, categories, onClose }: { product: AdminProduct |
   const cost = toCents(f.cost);
   const charged = promo != null && price != null && promo < price ? promo : price;
   const margin = charged && cost != null ? Math.round(((charged - cost) / charged) * 1000) / 10 : null;
+  const similar = !editing && isBarcode(f.barcode) && found?.status !== 'REGISTERED' ? similarWithoutCode(products, f.name) : [];
   const catIcon = categories.find((c) => c.id === f.categoryId)?.icon ?? 'package';
 
   // Depois de criar: oferece a foto antes de fechar
   if (!editing && current) {
     return (
       <Modal open onClose={onClose} title="Produto cadastrado" description="Quer colocar uma foto? (sem foto, o cartão fica na cor escolhida)">
-        <PhotoBlock current={current} upload={upload} removeImage={removeImage} icon={catIcon} />
+        <PhotoBlock current={current} upload={upload} removeImage={removeImage} photoFromCode={photoFromCode} icon={catIcon} />
         <button type="button" onClick={onClose} className="btn-primary mt-4 w-full">
           Concluir
         </button>
@@ -384,7 +473,71 @@ function ProductForm({ product, categories, onClose }: { product: AdminProduct |
         }}
         className="space-y-4"
       >
-        {editing && current && <PhotoBlock current={current} upload={upload} removeImage={removeImage} icon={catIcon} />}
+        {editing && current && <PhotoBlock current={current} upload={upload} removeImage={removeImage} photoFromCode={photoFromCode} icon={catIcon} />}
+        <div>
+          <label htmlFor="pf-barcode" className="label">
+            Código de barras <span className="font-normal text-ink-muted">(opcional)</span>
+          </label>
+          <div className="flex gap-2">
+            <input
+              id="pf-barcode"
+              inputMode="numeric"
+              autoComplete="off"
+              value={f.barcode}
+              onChange={set('barcode')}
+              // O leitor aperta Enter depois do código: procura o produto em vez de salvar o formulário
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter') return;
+                e.preventDefault();
+                readCode(e.currentTarget.value);
+              }}
+              aria-describedby="pf-barcode-info"
+              className="field min-w-0 flex-1 font-mono"
+              placeholder="Passe o leitor ou digite"
+            />
+            <button type="button" onClick={() => readCode(f.barcode)} disabled={!isBarcode(f.barcode) || lookup.isPending} className="btn-secondary flex-shrink-0 px-3.5">
+              <Search className="h-4 w-4" aria-hidden="true" />
+              Buscar
+            </button>
+            <BarcodeCameraButton onClick={() => setCamera(true)} />
+          </div>
+          <div id="pf-barcode-info" className="mt-1.5 text-sm text-ink" role="status">
+            {lookup.isPending && 'Procurando o código…'}
+            {lookup.error && 'Não deu para procurar o código agora. Preencha à mão.'}
+            {found && (
+              <LookupResult
+                result={found}
+                editing={editing}
+                onOpen={(id) => {
+                  const target = products.find((p) => p.id === id);
+                  if (target) onOpen(target);
+                }}
+              />
+            )}
+          </div>
+          {similar.length > 0 && (
+            <div className="mt-2 rounded-xl border border-line-strong bg-subtle p-3 text-sm text-ink">
+              <p className="font-semibold">É um destes, que já estão cadastrados sem código?</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {similar.map((p) => (
+                  <button key={p.id} type="button" onClick={() => onOpen(p, f.barcode.trim())} className="btn-secondary px-3 py-1.5 text-xs">
+                    {fullName(p)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {camera && (
+            <BarcodeCamera
+              hint="Aponte para o código da embalagem."
+              onClose={() => setCamera(false)}
+              onCode={(barcode) => {
+                setCamera(false);
+                readCode(barcode);
+              }}
+            />
+          )}
+        </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
             <label htmlFor="pf-name" className="label">
@@ -402,19 +555,16 @@ function ProductForm({ product, categories, onClose }: { product: AdminProduct |
             <label htmlFor="pf-cat" className="label">
               Categoria
             </label>
-            <select id="pf-cat" value={f.categoryId} onChange={set('categoryId')} className="field">
+            <select id="pf-cat" required value={f.categoryId} onChange={set('categoryId')} className="field">
+              <option value="" disabled>
+                Escolha a categoria
+              </option>
               {categories.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
                 </option>
               ))}
             </select>
-          </div>
-          <div>
-            <label htmlFor="pf-barcode" className="label">
-              Código de barras <span className="font-normal text-ink-muted">(opcional)</span>
-            </label>
-            <input id="pf-barcode" inputMode="numeric" value={f.barcode} onChange={set('barcode')} className="field font-mono" />
           </div>
         </div>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -511,15 +661,38 @@ function ProductForm({ product, categories, onClose }: { product: AdminProduct |
   );
 }
 
+function LookupResult({ result, editing, onOpen }: { result: BarcodeLookup; editing: AdminProduct | null; onOpen: (id: string) => void }) {
+  if (result.status === 'UNKNOWN') return <>Este código não está na base mundial. {editing ? 'Ele vai ser gravado mesmo assim.' : 'Preencha o nome e o tamanho à mão.'}</>;
+  if (result.status === 'UNAVAILABLE') return <>A base mundial não respondeu agora. Preencha à mão ou tente de novo.</>;
+  if (result.status === 'FOUND') {
+    return (
+      <>
+        Na base mundial ({result.source}) este código é <strong>{fullName(result)}</strong>. {editing ? 'Confira se é o mesmo produto.' : 'Confira com a embalagem e coloque o seu preço.'}
+      </>
+    );
+  }
+  if (result.product.id === editing?.id) return <>Este código já é deste produto.</>;
+  return (
+    <>
+      Este código já é de <strong>{fullName(result.product)}</strong>.{' '}
+      <button type="button" onClick={() => onOpen(result.product.id)} className="font-semibold text-accent-text underline">
+        Abrir esse produto
+      </button>
+    </>
+  );
+}
+
 function PhotoBlock({
   current,
   upload,
   removeImage,
+  photoFromCode,
   icon,
 }: {
   current: AdminProduct;
   upload: { mutate: (f: File) => void; isPending: boolean; error: Error | null };
   removeImage: { mutate: () => void; isPending: boolean };
+  photoFromCode: { mutate: (id: string) => void; isPending: boolean; error: Error | null };
   icon: string;
 }) {
   const [zoom, setZoom] = useState(false);
@@ -564,6 +737,12 @@ function PhotoBlock({
             }}
           />
         </label>
+        {!current.imageUrl && current.barcode && (
+          <button type="button" onClick={() => photoFromCode.mutate(current.id)} disabled={photoFromCode.isPending} className="block text-xs font-semibold text-accent-text hover:underline">
+            {photoFromCode.isPending ? 'Buscando a foto…' : 'Buscar foto pelo código de barras'}
+          </button>
+        )}
+        {!current.imageUrl && photoFromCode.error && <p className="max-w-xs text-xs text-danger">{photoFromCode.error.message}</p>}
         {current.imageUrl && (
           <button type="button" onClick={() => removeImage.mutate()} disabled={removeImage.isPending} className="block text-xs font-semibold text-danger hover:underline">
             Tirar foto

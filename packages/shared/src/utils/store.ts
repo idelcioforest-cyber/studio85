@@ -222,3 +222,12 @@ export function ageOn(birthDate: string, today: Date = new Date(), timeZone = ST
   const [ty, tm, td] = local.split('-').map(Number);
   return ty - by - (tm < bm || (tm === bm && td < bd) ? 1 : 0);
 }
+
+/** Código de barras sem os zeros da frente: o leitor pode mandar o mesmo código com ou sem eles (UPC e EAN-13) */
+export const barcodeKey = (code: string) => code.trim().replace(/^0+/, '');
+
+/** As formas em que o mesmo código pode estar gravado */
+export const barcodeVariants = (code: string) => {
+  const key = barcodeKey(code);
+  return [...new Set([code.trim(), key, key.padStart(8, '0'), key.padStart(12, '0'), key.padStart(13, '0'), key.padStart(14, '0')])];
+};

@@ -2,10 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Banknote, CheckCircle2, CreditCard, Minus, Plus, QrCode, ScanBarcode, ShoppingBasket, Trash2, type LucideIcon } from 'lucide-react';
-import { STORE_COUNTER_PAYMENTS, StoreCounterPayment, storePaymentLabels } from '@autowash/shared';
+import { STORE_COUNTER_PAYMENTS, StoreCounterPayment, barcodeKey, storePaymentLabels } from '@autowash/shared';
 import { api } from '../../lib/api';
 import { centsToInput, formatPrice, parsePriceInput } from '../../lib/format';
+import { foldText } from '../../lib/store';
 import { Modal } from '../Modal';
+import { BarcodeCamera, BarcodeCameraButton } from './BarcodeCamera';
 import { ProductVisual } from './StoreUI';
 import { FormError, MoneyInput, PrintButton, RegisterSession, printSale } from './RegisterParts';
 
@@ -43,15 +45,8 @@ const PAYMENT: Record<StoreCounterPayment, { label: string; icon: LucideIcon }> 
   CREDIT_COUNTER: { label: 'Crédito', icon: CreditCard },
 };
 
-const fold = (s: string) =>
-  s
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase();
 // Código no fim do texto: se sobrou um nome na busca, o leitor escreve logo depois dele
 const scannedCode = (s: string) => s.trim().match(/\d{8,14}$/)?.[0] ?? null;
-// O leitor pode mandar o mesmo código com ou sem o zero da frente
-const barcodeKey = (s: string) => s.trim().replace(/^0+/, '');
 const fullName = (p: PosProduct) => `${p.name}${p.unitLabel ? ` · ${p.unitLabel}` : ''}`;
 const itemCount = (n: number) => `${n} ${n === 1 ? 'item' : 'itens'}`;
 
@@ -92,8 +87,9 @@ export function RegisterSale({ session, isAdmin }: { session: RegisterSession; i
   const { draft, setQuantity, reset } = useDraft();
   const [term, setTerm] = useState('');
   const [category, setCategory] = useState('');
-  const [feedback, setFeedback] = useState<{ text: string; problem: boolean } | null>(null);
+  const [feedback, setFeedback] = useState<{ text: string; problem: boolean; code?: string } | null>(null);
   const [paying, setPaying] = useState(false);
+  const [camera, setCamera] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const { data: products = [], isLoading, error } = useQuery({ queryKey: ['admin', 'store', 'products'], queryFn: () => api<PosProduct[]>('/admin/store/products') });
 
@@ -109,16 +105,16 @@ export function RegisterSale({ session, isAdmin }: { session: RegisterSession; i
   const sellable = useMemo(() => products.filter((p) => p.priceCents > 0), [products]);
   const categories = useMemo(() => [...new Map(sellable.map((p) => [p.categoryId, p.categoryName])).entries()], [sellable]);
   const results = useMemo(() => {
-    const words = fold(term).split(/\s+/).filter(Boolean);
+    const words = foldText(term).split(/\s+/).filter(Boolean);
     // Sem busca só aparece o que dá para vender; buscando, o produto sem preço aparece com o aviso
     return (words.length ? products : sellable)
-      .filter((p) => (words.length > 0 || !category || p.categoryId === category) && words.every((w) => fold(`${p.name} ${p.unitLabel ?? ''} ${p.barcode ?? ''}`).includes(w)))
+      .filter((p) => (words.length > 0 || !category || p.categoryId === category) && words.every((w) => foldText(`${p.name} ${p.unitLabel ?? ''} ${p.barcode ?? ''}`).includes(w)))
       .sort((a, b) => Number(b.priceCents > 0) - Number(a.priceCents > 0) || b.sold30d - a.sold30d || a.name.localeCompare(b.name, 'pt-BR'));
   }, [products, sellable, term, category]);
 
-  const add = (p: PosProduct) => {
+  const add = (p: PosProduct, code?: string) => {
     if (p.priceCents < 1) {
-      setFeedback({ text: `${fullName(p)} está sem preço${isAdmin ? ': coloque em Produtos para vender.' : '. Peça para o dono cadastrar.'}`, problem: true });
+      setFeedback({ text: `${fullName(p)} está sem preço${isAdmin ? ': coloque em Produtos para vender.' : '. Peça para o dono cadastrar.'}`, problem: true, code });
       return;
     }
     const quantity = quantityOf(p.id) + 1;
@@ -126,18 +122,20 @@ export function RegisterSale({ session, isAdmin }: { session: RegisterSession; i
     setFeedback({ text: `${fullName(p)}: ${quantity} na venda`, problem: false });
   };
 
+  const addByCode = (code: string) => {
+    const target = products.find((p) => p.barcode && barcodeKey(p.barcode) === barcodeKey(code));
+    if (target) add(target, code);
+    else setFeedback({ text: `O código ${code} não está em nenhum produto.${isAdmin ? '' : ' Busque pelo nome ou peça para o dono cadastrar.'}`, problem: true, code });
+  };
+
   // Leitor de código de barras: ele digita o código e aperta Enter, como um teclado
   const submitSearch = () => {
     if (!term.trim()) return;
     const code = scannedCode(term);
-    const target = code ? products.find((p) => p.barcode && barcodeKey(p.barcode) === barcodeKey(code)) : results.length === 1 ? results[0] : undefined;
-    if (target) {
-      add(target);
-      setTerm('');
-    } else if (code) {
-      setFeedback({ text: `O código ${code} não está em nenhum produto.`, problem: true });
-      setTerm('');
-    }
+    if (code) addByCode(code);
+    else if (results.length === 1) add(results[0]);
+    else return;
+    setTerm('');
   };
 
   // Com o foco em outro lugar da tela, o número que o leitor manda vai para a busca
@@ -151,38 +149,66 @@ export function RegisterSale({ session, isAdmin }: { session: RegisterSession; i
     return () => document.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  const feedbackLine = (
+    <p className={`min-h-[1.25rem] text-sm font-semibold ${feedback?.problem ? 'text-danger' : 'text-success'}`} role="status">
+      {feedback?.text}
+      {feedback?.code && isAdmin && (
+        <>
+          {' '}
+          <Link to={`/admin/loja/produtos?codigo=${feedback.code}`} className="whitespace-nowrap text-accent-text underline">
+            Abrir no cadastro
+          </Link>
+        </>
+      )}
+    </p>
+  );
+
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_21rem] lg:items-start">
+      {camera && (
+        <BarcodeCamera onCode={addByCode} onClose={() => setCamera(false)} hint="Aponte para o código. Para somar outro igual, afaste e aponte de novo.">
+          <div className="mt-3 space-y-1">
+            {feedbackLine}
+            {count > 0 && (
+              <p className="flex items-baseline justify-between text-ink">
+                <span className="text-sm">Na venda: {itemCount(count)}</span>
+                <span className="text-lg font-black tabular-nums">{formatPrice(subtotal)}</span>
+              </p>
+            )}
+          </div>
+        </BarcodeCamera>
+      )}
       <section className="min-w-0 space-y-3" aria-label="Produtos">
         <form
           onSubmit={(e) => {
             e.preventDefault();
             submitSearch();
           }}
-          className="relative"
+          className="flex gap-2"
         >
-          <label htmlFor="pos-busca" className="sr-only">
-            Buscar produto ou ler o código de barras
-          </label>
-          <ScanBarcode className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-ink-muted" aria-hidden="true" />
-          <input
-            id="pos-busca"
-            ref={searchRef}
-            type="search"
-            autoComplete="off"
-            enterKeyHint="done"
-            value={term}
-            onChange={(e) => {
-              setTerm(e.target.value);
-              if (feedback?.problem) setFeedback(null);
-            }}
-            placeholder="Nome ou código de barras"
-            className="field py-3 pl-11 text-base"
-          />
+          <div className="relative min-w-0 flex-1">
+            <label htmlFor="pos-busca" className="sr-only">
+              Buscar produto ou ler o código de barras
+            </label>
+            <ScanBarcode className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-ink-muted" aria-hidden="true" />
+            <input
+              id="pos-busca"
+              ref={searchRef}
+              type="search"
+              autoComplete="off"
+              enterKeyHint="done"
+              value={term}
+              onChange={(e) => {
+                setTerm(e.target.value);
+                if (feedback?.problem) setFeedback(null);
+              }}
+              placeholder="Nome ou código de barras"
+              className="field py-3 pl-11 text-base"
+            />
+          </div>
+          <BarcodeCameraButton onClick={() => setCamera(true)} />
         </form>
-        <p className={`min-h-[1.25rem] text-sm font-semibold ${feedback?.problem ? 'text-danger' : 'text-success'}`} role="status">
-          {feedback?.text}
-        </p>
+        {!camera && feedbackLine}
         {!term.trim() && categories.length > 1 && (
           <div className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:px-0" role="group" aria-label="Categoria">
             {[['', 'Todos'] as [string, string], ...categories].map(([id, name]) => (

@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { z } from 'zod';
 import {
+  StoreBarcodeSchema,
   StoreCancelInput,
   StoreCancelSchema,
   StoreCategoryInput,
@@ -37,6 +38,7 @@ import {
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser, AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
+import { StoreBarcodeService } from './store-barcode.service';
 import { StoreConfigService } from './store-config.service';
 import { MAX_PRODUCT_IMAGE_BYTES, StoreCatalogService } from './store-catalog.service';
 import { StoreOrdersService } from './store-orders.service';
@@ -57,6 +59,7 @@ export class StoreAdminController {
   constructor(
     private config: StoreConfigService,
     private catalog: StoreCatalogService,
+    private barcodes: StoreBarcodeService,
     private orders: StoreOrdersService,
     private dashboard: StoreDashboardService,
     private coupons: StoreCouponsService,
@@ -127,6 +130,17 @@ export class StoreAdminController {
     const products = await this.catalog.adminProducts();
     // Funcionário não vê custo nem margem
     return canManage(user.roles) ? products : products.map((p) => ({ ...p, costCents: null, marginPercent: null }));
+  }
+
+  @Get('products/barcode/:code')
+  @ApiOperation({ summary: 'Procura o código de barras na loja e na base mundial de produtos' })
+  barcode(@Param('code', new ZodValidationPipe(StoreBarcodeSchema)) code: string) {
+    return this.barcodes.lookup(code);
+  }
+
+  @Post('products/:id/image/from-barcode')
+  imageFromBarcode(@Param('id', ParseUUIDPipe) id: string) {
+    return this.barcodes.importPhoto(id);
   }
 
   @Post('products')

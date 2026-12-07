@@ -6,6 +6,7 @@ import { StoreAdminController } from './store-admin.controller';
 import { StoreRegisterController } from './store-register.controller';
 import { StoreRegisterService } from './store-register.service';
 import { StoreConfigService } from './store-config.service';
+import { StoreBarcodeService } from './store-barcode.service';
 import { StoreCatalogService } from './store-catalog.service';
 import { StoreOrdersService } from './store-orders.service';
 import { StorePaymentsService } from './store-payments.service';
@@ -21,6 +22,7 @@ import { StoreGeoService } from './store-geo.service';
   providers: [
     StoreConfigService,
     StoreCatalogService,
+    StoreBarcodeService,
     StoreOrdersService,
     StoreRegisterService,
     StorePaymentsService,

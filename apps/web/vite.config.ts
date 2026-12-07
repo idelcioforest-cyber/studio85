@@ -15,6 +15,8 @@ export default defineConfig({
         clientsClaim: true,
         skipWaiting: true,
         cleanupOutdatedCaches: true,
+        // Leitor de código de barras: só o painel usa, e baixa ao abrir a câmera
+        globIgnores: ['**/node_modules/**/*', '**/barcode-zxing-*.js'],
       },
       includeAssets: ['favicon.png', 'apple-touch-icon.png', 'logo-480.png'],
       manifest: {

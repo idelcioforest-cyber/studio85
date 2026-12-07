@@ -105,6 +105,9 @@ export const StoreProductSchema = z
   });
 export type StoreProductInput = z.infer<typeof StoreProductSchema>;
 
+// Código lido na embalagem (EAN-8, UPC, EAN-13 ou GTIN-14)
+export const StoreBarcodeSchema = z.string().trim().regex(/^\d{8,14}$/, 'O código de barras tem de 8 a 14 números');
+
 export const StoreCategorySchema = z.object({
   name: z.string().trim().min(2, 'Informe o nome da categoria').max(60),
   icon: z.string().trim().max(30).default('package'),

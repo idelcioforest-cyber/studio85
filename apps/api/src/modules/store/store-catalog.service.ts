@@ -5,6 +5,7 @@ import {
   StoreProductInput,
   StoreReorderInput,
   StoreStockMovementInput,
+  barcodeVariants,
   effectiveStorePrice,
 } from '@autowash/shared';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -240,7 +241,8 @@ export class StoreCatalogService {
     return { success: true, message: 'Produto excluído.' };
   }
 
-  async setProductImage(id: string, file?: { buffer: Buffer; size: number }) {
+  /** Foto enviada pelo dono não precisa de crédito; a que veio de uma base (`source`) leva o nome dela */
+  async setProductImage(id: string, file?: { buffer: Buffer; size: number }, source: string | null = null) {
     const product = await this.prisma.storeProduct.findUnique({ where: { id } });
     if (!product) throw new NotFoundException('Produto não encontrado.');
     if (!file?.buffer?.length) throw new BadRequestException('Escolha uma foto.');
@@ -250,8 +252,7 @@ export class StoreCatalogService {
     const key = await saveStoredFile('products', file.buffer, type.ext);
     const updated = await this.prisma.storeProduct.update({
       where: { id },
-      // Foto enviada pelo dono: deixa de precisar do crédito de outra origem
-      data: { imageStorageKey: key, imageMimeType: type.mime, imageUpdatedAt: new Date(), imageSource: null },
+      data: { imageStorageKey: key, imageMimeType: type.mime, imageUpdatedAt: new Date(), imageSource: source },
     });
     await deleteStoredFile(product.imageStorageKey);
     return { success: true, product: this.adminProduct(updated) };
@@ -292,7 +293,7 @@ export class StoreCatalogService {
 
   private async assertBarcodeFree(barcode: string | null | undefined, exceptId: string | null) {
     if (!barcode) return;
-    const other = await this.prisma.storeProduct.findFirst({ where: { barcode, ...(exceptId ? { id: { not: exceptId } } : {}) } });
+    const other = await this.prisma.storeProduct.findFirst({ where: { barcode: { in: barcodeVariants(barcode) }, ...(exceptId ? { id: { not: exceptId } } : {}) } });
     if (other) throw new ConflictException(`Este código de barras já está no produto "${other.name}".`);
   }
 

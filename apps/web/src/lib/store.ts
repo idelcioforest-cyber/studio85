@@ -321,3 +321,10 @@ export function addressLine(a: StoreAddress | null): string {
   if (!a) return '';
   return `${a.street}, ${a.number}${a.complement ? ` · ${a.complement}` : ''} · ${a.neighborhood}`;
 }
+
+/** Texto para busca: sem acento e em minúsculas */
+export const foldText = (text: string) =>
+  text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
