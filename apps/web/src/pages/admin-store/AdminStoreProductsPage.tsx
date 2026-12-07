@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Search, Pencil, Snowflake, Camera, Trash2, FolderCog, ArrowUp, ArrowDown } from 'lucide-react';
+import { Plus, Search, Pencil, Snowflake, Camera, Trash2, FolderCog, ArrowUp, ArrowDown, ZoomIn } from 'lucide-react';
 import { api, uploadFile } from '../../lib/api';
 import { formatPrice } from '../../lib/format';
 import { CATEGORY_ICON_KEYS, categoryIcon } from '../../lib/store';
@@ -523,11 +523,33 @@ function PhotoBlock({
   removeImage: { mutate: () => void; isPending: boolean };
   icon: string;
 }) {
+  const [zoom, setZoom] = useState(false);
+  const title = [current.name, current.unitLabel].filter(Boolean).join(' · ');
   return (
-    <div className="flex items-center gap-4">
-      <div className="h-24 w-24 flex-shrink-0 overflow-hidden rounded-2xl border border-line">
-        <ProductVisual imageUrl={current.imageUrl} tint={current.tint} icon={icon} name={current.name} />
-      </div>
+    <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+      {current.imageUrl ? (
+        <button
+          type="button"
+          onClick={() => setZoom(true)}
+          aria-label={`Ampliar a foto de ${title}`}
+          className="relative h-48 w-48 flex-shrink-0 cursor-zoom-in overflow-hidden rounded-2xl border border-line transition hover:border-accent"
+        >
+          <ProductVisual imageUrl={current.imageUrl} tint={current.tint} icon={icon} name={current.name} />
+          <span aria-hidden="true" className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-full bg-zinc-950/85 px-2.5 py-1 text-xs font-bold text-white">
+            <ZoomIn className="h-3.5 w-3.5" />
+            Ampliar
+          </span>
+        </button>
+      ) : (
+        <div className="h-24 w-24 flex-shrink-0 overflow-hidden rounded-2xl border border-line">
+          <ProductVisual imageUrl={null} tint={current.tint} icon={icon} name={current.name} />
+        </div>
+      )}
+      {zoom && current.imageUrl && (
+        <Modal open onClose={() => setZoom(false)} title={title} size="lg">
+          <img src={current.imageUrl} alt={`Foto de ${title}`} className="mx-auto h-[min(70vh,40rem)] w-full rounded-xl bg-white object-contain" />
+        </Modal>
+      )}
       <div className="space-y-2">
         <label className="btn-secondary cursor-pointer px-3 py-2 text-xs">
           <Camera className="h-4 w-4" aria-hidden="true" />

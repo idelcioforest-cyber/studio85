@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
 interface ModalProps {
@@ -12,8 +13,12 @@ interface ModalProps {
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+// Janelas abertas, da mais antiga para a mais nova: só a de cima responde ao teclado (ex.: foto ampliada sobre a edição)
+const openModals: string[] = [];
+
 /**
- * Diálogo acessível: fecha com Esc, mantém o foco dentro e o devolve ao fechar
+ * Diálogo acessível: fecha com Esc, mantém o foco dentro e o devolve ao fechar.
+ * Fica direto no body, por cima de tudo: dentro da página ele herdava margens e não cobria o topo.
  */
 export function Modal({ open, onClose, title, description, size = 'md', children }: ModalProps) {
   const titleId = useId();
@@ -29,8 +34,10 @@ export function Modal({ open, onClose, title, description, size = 'md', children
     // Foca o primeiro campo do conteúdo (não o botão de fechar)
     (panel?.querySelector<HTMLElement>(`[data-modal-body] :is(${FOCUSABLE})`) ?? panel?.querySelector<HTMLElement>(FOCUSABLE))?.focus();
     document.body.style.overflow = 'hidden';
+    openModals.push(titleId);
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (openModals[openModals.length - 1] !== titleId) return;
       if (e.key === 'Escape') {
         onCloseRef.current();
         return;
@@ -52,16 +59,17 @@ export function Modal({ open, onClose, title, description, size = 'md', children
     document.addEventListener('keydown', onKeyDown);
     return () => {
       document.removeEventListener('keydown', onKeyDown);
-      document.body.style.overflow = '';
+      openModals.splice(openModals.lastIndexOf(titleId), 1);
+      if (openModals.length === 0) document.body.style.overflow = '';
       previouslyFocused?.focus();
     };
-  }, [open]);
+  }, [open, titleId]);
 
   if (!open) return null;
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center overflow-y-auto bg-black/60 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-4 backdrop-blur-sm"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -72,9 +80,11 @@ export function Modal({ open, onClose, title, description, size = 'md', children
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={description ? descId : undefined}
-        className={`card animate-fadeIn relative my-8 w-full p-5 text-left shadow-2xl sm:p-6 ${size === 'lg' ? 'max-w-2xl' : size === 'sm' ? 'max-w-sm' : 'max-w-md'}`}
+        // Margem automática centraliza sem cortar o topo quando o conteúdo é mais alto que a tela
+        className={`card animate-fadeIn relative my-8 w-full p-5 text-left shadow-2xl sm:my-auto sm:p-6 ${size === 'lg' ? 'max-w-2xl' : size === 'sm' ? 'max-w-sm' : 'max-w-md'}`}
       >
-        <div className="mb-4 flex items-start justify-between gap-4">
+        {/* Título e botão de fechar continuam à vista ao rolar */}
+        <div className="sticky -top-4 z-20 -mx-5 -mt-5 mb-1 flex items-start justify-between gap-4 rounded-t-2xl bg-surface px-5 pb-3 pt-5 sm:-mx-6 sm:-mt-6 sm:px-6 sm:pt-6">
           <div>
             <h2 id={titleId} className="text-lg font-bold text-ink">
               {title}
@@ -96,6 +106,7 @@ export function Modal({ open, onClose, title, description, size = 'md', children
         </div>
         <div data-modal-body>{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
