@@ -3,8 +3,20 @@ import { z } from 'zod';
 /**
  * Medição anônima de uso (sem cookie e sem dados pessoais): o navegador manda um código aleatório
  * que vale só enquanto a aba está aberta. Cada código conta uma vez por etapa por dia.
+ * - visit: abriu o site ou o app
+ * - store_view / store_add / store_order: viu a conveniência, pôs produto na sacola, fez o pedido
+ * - wash_view / booking_open / booking_slot / booking_done: viu a estética automotiva e as etapas do agendamento
  */
-export const SITE_EVENT_TYPES = ['visit', 'booking_open', 'booking_slot', 'booking_done'] as const;
+export const SITE_EVENT_TYPES = [
+  'visit',
+  'booking_open',
+  'booking_slot',
+  'booking_done',
+  'store_view',
+  'store_add',
+  'store_order',
+  'wash_view',
+] as const;
 export type SiteEventType = (typeof SITE_EVENT_TYPES)[number];
 
 export const SiteEventSchema = z.object({

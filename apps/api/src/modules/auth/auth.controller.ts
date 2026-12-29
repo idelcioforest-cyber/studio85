@@ -2,6 +2,7 @@ import {
   Controller,
   Post,
   Get,
+  Patch,
   Body,
   Res,
   Req,
@@ -31,6 +32,8 @@ import {
   CompleteProfileInput,
   FirstPasswordSchema,
   FirstPasswordInput,
+  UpdateProfileSchema,
+  UpdateProfileInput,
 } from '@autowash/shared';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { Public } from '../../common/decorators/public.decorator';
@@ -163,6 +166,24 @@ export class AuthController {
     @Body(new ZodValidationPipe(FirstPasswordSchema)) body: FirstPasswordInput,
   ) {
     return this.authService.setFirstPassword(user.id, body);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get('profile')
+  @ApiOperation({ summary: 'Meus dados: nome, e-mail, celular e CPF mascarado' })
+  async getProfile(@CurrentUser() user: AuthenticatedUser) {
+    return this.authService.profile(user.id);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Patch('profile')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Meus dados: corrigir nome e celular (CPF só se a conta não tem)' })
+  async updateProfile(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body(new ZodValidationPipe(UpdateProfileSchema)) body: UpdateProfileInput,
+  ) {
+    return this.authService.updateProfile(user.id, body);
   }
 
   @UseGuards(JwtAuthGuard)

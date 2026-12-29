@@ -10,7 +10,7 @@ import { StoreGeoService } from '../src/modules/store/store-geo.service';
 import { StoreNotifyService } from '../src/modules/store/store-notify.service';
 import { StoreOrdersService } from '../src/modules/store/store-orders.service';
 import { StorePaymentsService } from '../src/modules/store/store-payments.service';
-import { StoreRegisterService } from '../src/modules/store/store-register.service';
+import { AUTO_CLOSE_NOTE, StoreRegisterService, registerMidnight } from '../src/modules/store/store-register.service';
 import { PagarmePaymentsService } from '../src/modules/pagarme/pagarme-payments.service';
 
 describe('Caixa da conveniência (venda no balcão, retirada, fechamento)', () => {
@@ -228,5 +228,42 @@ describe('Caixa da conveniência (venda no balcão, retirada, fechamento)', () =
     expect(after.fulfillment.some((f) => f.label === 'COUNTER')).toBe(true);
     expect(after.customers.top.some((c) => c.name === 'Balcão')).toBe(false);
     expect((await orders.board()).orders.some((o) => o.id === done.id)).toBe(false);
+  });
+
+  it('11. Caixa esquecido aberto fecha sozinho à meia-noite, sem contagem; quem contava logo depois ainda fecha a conta', async () => {
+    const session = await openWith(1000);
+    await register.sell(sale([[ids.ice, 1]], 1000), owner);
+    // O caixa "abriu ontem"
+    const opened = new Date(Date.now() - 26 * 3_600_000);
+    await prisma.storeCashSession.update({ where: { id: session.id }, data: { openedAt: opened } });
+    const midnight = registerMidnight(opened);
+    expect(midnight.getTime()).toBeGreaterThan(opened.getTime());
+    expect(midnight.getTime() - opened.getTime()).toBeLessThanOrEqual(24 * 3_600_000);
+    // Um segundo antes da meia-noite segue aberto
+    expect(await register.closeOverdue(new Date(midnight.getTime() - 1000))).toBe(false);
+
+    // Qualquer ação no caixa fecha o de ontem antes: na hora da meia-noite, com o dinheiro esperado e sem contagem
+    expect((await register.current(owner)).session).toBeNull();
+    const closed = await prisma.storeCashSession.findUniqueOrThrow({ where: { id: session.id } });
+    expect(closed).toMatchObject({ openKey: null, closedById: null, countedCents: null, expectedCents: 2000, closeNote: AUTO_CLOSE_NOTE });
+    expect(closed.closedAt!.getTime()).toBe(midnight.getTime());
+    expect((await register.history()).find((h) => h.id === session.id)).toMatchObject({ closedBy: null, countedCents: null, differenceCents: null });
+    expect((await register.session(session.id)).summary).toMatchObject({ expectedCents: 2000, differenceCents: null });
+
+    // Venda depois da meia-noite não cai no caixa de ontem
+    await expect(register.sell(sale([[ids.ice, 1]], 1000), owner)).rejects.toThrow('O caixa está fechado');
+    expect(await register.closeOverdue()).toBe(false);
+
+    // Quem estava contando confirma 5 minutos depois da meia-noite: a contagem vale para o caixa que fechou sozinho
+    await prisma.storeCashSession.update({ where: { id: session.id }, data: { closedAt: new Date(Date.now() - 5 * 60_000) } });
+    const counted = await register.close({ countedCents: 1900, note: null }, employee);
+    expect(counted.session.id).toBe(session.id);
+    expect((await register.session(session.id)).summary).toMatchObject({ expectedCents: 2000, differenceCents: -100 });
+    // Contado uma vez, não pega a próxima contagem
+    await expect(register.close({ countedCents: 0, note: null }, owner)).rejects.toThrow('O caixa está fechado');
+
+    // O caixa de hoje abre normalmente
+    await openWith(500);
+    expect((await current()).openingCents).toBe(500);
   });
 });

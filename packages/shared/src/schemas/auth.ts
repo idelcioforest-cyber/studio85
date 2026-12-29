@@ -136,3 +136,10 @@ export const CompleteProfileSchema = RegisterSchema.pick({
 });
 
 export type CompleteProfileInput = z.infer<typeof CompleteProfileSchema>;
+
+/** "Meus dados": o cliente confere e corrige nome e celular; o CPF só entra se a conta ainda não tem */
+export const UpdateProfileSchema = RegisterSchema.pick({ name: true, phone: true }).extend({
+  cpf: RegisterSchema.shape.cpf.optional().nullable(),
+});
+
+export type UpdateProfileInput = z.infer<typeof UpdateProfileSchema>;

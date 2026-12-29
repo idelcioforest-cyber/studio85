@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { StoreFulfillment, StorePaymentMethod, isValidCPF, storePaymentLabels } from '@autowash/shared';
 import { api } from '../lib/api';
+import { track } from '../lib/analytics';
 import { formatPrice, shopDateISO } from '../lib/format';
 import { useAuth } from '../context/AuthContext';
 import { useMyAddresses } from '../lib/queries';
@@ -134,6 +135,7 @@ export default function StoreCartPage() {
         },
       }),
     onSuccess: ({ order }) => {
+      track('store_order');
       cartActions.clear();
       queryClient.invalidateQueries({ queryKey: ['store'] });
       navigate(`/loja/pedidos/${order.id}`, { replace: true });

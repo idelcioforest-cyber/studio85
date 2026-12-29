@@ -32,8 +32,9 @@ interface PastSession {
   closedAt: string;
   closedBy: string | null;
   soldCents: number;
-  countedCents: number;
-  differenceCents: number;
+  // Sem contagem quando o caixa fechou sozinho à meia-noite
+  countedCents: number | null;
+  differenceCents: number | null;
 }
 
 type View = 'sell' | 'entries' | 'history';
@@ -275,7 +276,7 @@ function PastSessions() {
         <ul className="card divide-y divide-line">
           {data.map((s) => {
             const from = formatDateTime(s.openedAt);
-            const diff = differenceLabel(s.differenceCents);
+            const diff = s.differenceCents == null ? { text: 'Sem contagem', tone: 'text-ink-muted' } : differenceLabel(s.differenceCents);
             return (
               <li key={s.id}>
                 <button type="button" onClick={() => setOpenId(s.id)} className="flex w-full flex-col gap-1 p-4 text-left hover:bg-subtle sm:flex-row sm:items-center sm:justify-between">
@@ -283,7 +284,7 @@ function PastSessions() {
                     <span className="block text-sm font-semibold text-ink">
                       {from.date} · {from.time} às {clockTime(s.closedAt)}
                     </span>
-                    <span className="block text-xs text-ink-muted">Fechado por {shortName(s.closedBy)}</span>
+                    <span className="block text-xs text-ink-muted">{s.closedBy ? `Fechado por ${shortName(s.closedBy)}` : 'Fechou sozinho à meia-noite'}</span>
                   </span>
                   <span className="flex items-baseline gap-4 text-sm">
                     <span className="text-ink">

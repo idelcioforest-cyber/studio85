@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { StoreDashboardQueryInput, STORE_TIMEZONE, shopClock } from '@autowash/shared';
+import { STORE_LOW_STOCK_UNITS, StoreDashboardQueryInput, STORE_TIMEZONE, shopClock } from '@autowash/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import { addDays, toZonedDateString, zonedTimeToUtc } from '../../common/utils/timezone.util';
 import { StoreCatalogService } from './store-catalog.service';
@@ -158,10 +158,12 @@ export class StoreDashboardService {
     }
 
     const cancelled = orders.filter((o) => o.status === 'CANCELLED');
+    // Aviso de repor: 2 unidades ou menos
     const lowStock = await this.prisma.storeProduct.findMany({
-      where: { isActive: true, trackStock: true },
-      select: { id: true, name: true, unitLabel: true, stockQty: true, minStock: true },
+      where: { isActive: true, trackStock: true, stockQty: { lte: STORE_LOW_STOCK_UNITS } },
+      select: { id: true, name: true, unitLabel: true, stockQty: true },
       orderBy: { stockQty: 'asc' },
+      take: 12,
     });
     const live = await this.prisma.storeOrder.groupBy({ by: ['status'], where: { status: { in: [...OPEN] } }, _count: { _all: true } });
 
@@ -194,7 +196,7 @@ export class StoreDashboardService {
         (o) => o.couponCode,
       ).map((c) => ({ ...c, discountCents: valid.filter((o) => o.couponCode === c.label).reduce((s, o) => s + o.discountCents, 0) })),
       cancellations: group(cancelled, (o) => o.cancelReason ?? 'Sem motivo').map((c) => ({ label: c.label, count: c.count })),
-      lowStock: lowStock.filter((p) => p.stockQty <= p.minStock).slice(0, 12),
+      lowStock,
       stock: await this.catalog.stockSummary(),
       live: Object.fromEntries(OPEN.map((s) => [s, live.find((l) => l.status === s)?._count._all ?? 0])),
     };

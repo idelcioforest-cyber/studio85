@@ -31,6 +31,20 @@ export interface CompleteProfileData {
   acceptTerms: boolean;
 }
 
+/** "Meus dados": o que o cliente confere na conta (o CPF vem mascarado) */
+export interface ProfileData {
+  name: string;
+  email: string;
+  phone: string;
+  cpf: string | null;
+}
+
+export interface UpdateProfileData {
+  name: string;
+  phone: string;
+  cpf?: string | null;
+}
+
 export type AuthModalMode = 'login' | 'register';
 
 interface AuthModalState {
@@ -53,6 +67,7 @@ interface AuthContextType {
   login: (email: string, password: string, remember?: boolean) => Promise<AuthUser>;
   completeProfile: (data: CompleteProfileData) => Promise<void>;
   setFirstPassword: (newPassword: string) => Promise<void>;
+  updateProfile: (data: UpdateProfileData) => Promise<{ message: string; profile: ProfileData }>;
   logout: () => Promise<void>;
   register: (data: RegisterData) => Promise<{ devVerificationCode?: string }>;
   verifyEmail: (email: string, code: string) => Promise<void>;
@@ -161,6 +176,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(result.user);
   };
 
+  const updateProfile = async (data: UpdateProfileData) => {
+    const result = await api<{ message: string; profile: ProfileData }>('/auth/profile', { method: 'PATCH', body: data });
+    // O nome do topo e o celular do pedido acompanham a mudança
+    setUser((current) => (current ? { ...current, name: result.profile.name, phone: result.profile.phone } : current));
+    return result;
+  };
+
   const logout = async () => {
     try {
       await api('/auth/logout', { method: 'POST' });
@@ -210,6 +232,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         login,
         completeProfile,
         setFirstPassword,
+        updateProfile,
         logout,
         register,
         verifyEmail,

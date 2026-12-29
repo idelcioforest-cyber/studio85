@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ExternalLink, RefreshCw, ShieldCheck } from 'lucide-react';
 import { RecipientForm, RecipientView } from './RecipientForm';
 import { api } from '../lib/api';
-import { formatDateTime } from '../lib/format';
+import { formatDateTime, storeSplitText } from '../lib/format';
 
 export interface RecipientState {
   configured: boolean;
@@ -13,6 +13,7 @@ export interface RecipientState {
   fallbackToPlatform: boolean;
   missing: string[];
   platformFeePercent: number;
+  storeFeePercent: number;
   recipient:
     | (RecipientView & {
         status: string | null;
@@ -88,7 +89,7 @@ export function RecipientBanner({
     text = `Recebedor liberado, mas o pagamento online segue desligado: falta configurar no servidor ${missing}.`;
   } else {
     tone = 'success';
-    text = `Recebedor liberado: os clientes já podem pagar pelo app. Divisão: ${100 - state.platformFeePercent}% para a estética automotiva e ${state.platformFeePercent}% de comissão da plataforma.`;
+    text = `Recebedor liberado: os clientes já podem pagar pelo app. Divisão na lavagem: ${100 - state.platformFeePercent}% para a estética automotiva e ${state.platformFeePercent}% de comissão da plataforma. ${storeSplitText(state.storeFeePercent)}`;
   }
   const Icon = tone === 'success' ? ShieldCheck : AlertTriangle;
   return (
@@ -214,6 +215,7 @@ export function RecipientSettings() {
             key={r?.pagarmeRecipientId ?? 'novo'}
             recipient={r}
             platformFeePercent={state.platformFeePercent}
+            storeFeePercent={state.storeFeePercent}
             onSaved={(message) => {
               setNotice(message);
               queryClient.invalidateQueries({ queryKey: RECIPIENT_KEY });

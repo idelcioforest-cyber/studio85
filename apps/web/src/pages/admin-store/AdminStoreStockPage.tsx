@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PackagePlus, PackageMinus, ClipboardCheck, AlertTriangle, Boxes, Wallet } from 'lucide-react';
+import { STORE_LOW_STOCK_UNITS } from '@autowash/shared';
 import { api } from '../../lib/api';
 import { formatPrice, formatDateTime } from '../../lib/format';
 import { useAuth } from '../../context/AuthContext';
@@ -11,7 +12,6 @@ interface StockProduct {
   name: string;
   unitLabel: string | null;
   stockQty: number;
-  minStock: number;
   trackStock: boolean;
   costCents: number | null;
   isActive: boolean;
@@ -75,7 +75,7 @@ export default function AdminStoreStockPage() {
     setParams({}, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wanted, products.length]);
-  const toBuy = useMemo(() => products.filter((p) => p.trackStock && p.isActive && p.stockQty <= p.minStock).sort((a, b) => a.stockQty - b.stockQty), [products]);
+  const toBuy = useMemo(() => products.filter((p) => p.trackStock && p.isActive && p.stockQty <= STORE_LOW_STOCK_UNITS).sort((a, b) => a.stockQty - b.stockQty), [products]);
 
   const save = useMutation({
     mutationFn: () =>
@@ -112,7 +112,7 @@ export default function AdminStoreStockPage() {
             <Tile icon={Wallet} label="Valor em estoque" value={formatPrice(stock.summary.valueCents)} hint={stock.summary.missingCost ? `${stock.summary.missingCost} produtos sem custo` : 'pelo custo'} />
           )}
           <Tile icon={Boxes} label="Unidades" value={String(stock.summary.units)} />
-          <Tile icon={AlertTriangle} label="Abaixo do mínimo" value={String(stock.summary.low)} tone={stock.summary.low ? 'text-warning' : undefined} />
+          <Tile icon={AlertTriangle} label={`Com ${STORE_LOW_STOCK_UNITS} ou menos`} value={String(stock.summary.low)} tone={stock.summary.low ? 'text-warning' : undefined} />
           <Tile icon={AlertTriangle} label="Esgotados" value={String(stock.summary.out)} tone={stock.summary.out ? 'text-danger' : undefined} />
         </dl>
       )}
@@ -236,9 +236,11 @@ export default function AdminStoreStockPage() {
           <h2 id="comprar" className="font-bold text-ink">
             Lista de compras
           </h2>
-          <p className="text-xs text-ink-muted">Produtos no mínimo ou abaixo, com o que vendeu nos últimos 30 dias para ajudar a decidir quanto comprar.</p>
+          <p className="text-xs text-ink-muted">
+            Produtos com {STORE_LOW_STOCK_UNITS} unidades ou menos, com o que vendeu nos últimos 30 dias para ajudar a decidir quanto comprar.
+          </p>
           {toBuy.length === 0 ? (
-            <p className="text-sm text-success">Tudo acima do mínimo.</p>
+            <p className="text-sm text-success">Nenhum produto com {STORE_LOW_STOCK_UNITS} unidades ou menos.</p>
           ) : (
             <ul className="divide-y divide-line">
               {toBuy.map((p) => (
@@ -246,7 +248,7 @@ export default function AdminStoreStockPage() {
                   <span className="min-w-0">
                     <span className="block truncate font-semibold text-ink">{p.name}</span>
                     <span className="block text-xs text-ink-muted">
-                      {p.unitLabel ? `${p.unitLabel} · ` : ''}mínimo {p.minStock} · vendeu {p.sold30d} em 30 dias
+                      {p.unitLabel ? `${p.unitLabel} · ` : ''}vendeu {p.sold30d} em 30 dias
                     </span>
                   </span>
                   <span className="flex items-center gap-2">

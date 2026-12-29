@@ -79,6 +79,7 @@ export class StorePaymentsService {
         itemCode: order.code,
         itemDescription: `Conveniência ${order.code} · ${units} ${units === 1 ? 'item' : 'itens'}${order.deliveryFeeCents ? ' + entrega' : ''}`,
         metadata: { store_order_id: order.id, store_order_code: order.code },
+        store: true,
       },
     };
   }

@@ -336,7 +336,7 @@ describe('Pagar.me: split, cobrança, estorno e webhook', () => {
   });
 
   it('12. Divisão no painel do dono: comissão combinada (também no modo temporário), taxa do Pix por conta da estética', () => {
-    const rates = { commissionPercent: 5, pixCostPercent: 1.19 };
+    const rates = { commissionPercent: 5, storeCommissionPercent: 0, pixCostPercent: 1.19 };
     const base = { refundedCents: 0, customerFeeCents: 0 };
     // Pix de R$ 150 com divisão: 5% da plataforma, 1,19% do Pagar.me (R$ 1,79, igual ao cobrado na conta)
     expect(paymentShares({ ...base, method: 'PIX', amountCents: 15000, platformFeePercent: 5 }, rates)).toEqual({
@@ -358,11 +358,49 @@ describe('Pagar.me: split, cobrança, estorno e webhook', () => {
     expect(paymentShares({ ...base, method: 'PIX', amountCents: 10000, refundedCents: 10000, platformFeePercent: 5 }, rates)).toMatchObject({
       netCents: 0, commissionCents: 0, pixFeeCents: 119, washerCents: -119,
     });
+    // Conveniência no modo temporário: sem comissão; o repasse é o valor menos a taxa do Pix
+    expect(paymentShares({ ...base, method: 'PIX', amountCents: 300, platformFeePercent: 100, store: true }, rates)).toMatchObject({
+      commissionPercent: 0, commissionCents: 0, pixFeeCents: 4, washerCents: 296, onPlatformAccount: true,
+    });
+    // Conveniência com divisão: vale o gravado (0% hoje; um pagamento antigo com 5% continua mostrando os 5% que o Pagar.me separou)
+    expect(paymentShares({ ...base, method: 'PIX', amountCents: 10000, platformFeePercent: 0, store: true }, rates)).toMatchObject({ commissionCents: 0, washerCents: 9881 });
+    expect(paymentShares({ ...base, method: 'PIX', amountCents: 10000, platformFeePercent: 5, store: true }, rates)).toMatchObject({ commissionCents: 500 });
+  });
+
+  it('12b. Conveniência sem comissão: com divisão vai 100% para a estética; no modo temporário cai na conta da plataforma', async () => {
+    const target = async (code: string) => {
+      const a = await newAppointment(code);
+      const order = await prisma.order.create({ data: { appointmentId: a.id, userId, subtotalCents: 5000, totalCents: 5000 } });
+      return {
+        orderId: order.id,
+        payerId: userId,
+        user: { name: 'Cliente Teste Pagar.me', email: 'cliente@studio85.test', cpf: '52998224725', phone: '51988888888' },
+        itemCode: code,
+        itemDescription: `Conveniência ${code}`,
+        metadata: { store_order_code: code },
+        store: true,
+      };
+    };
+    const split = await payments.pixFor(await target(`TST-LOJ-${Date.now() % 100000}`), 5000);
+    const body = fake.orders.at(-1)! as { payments: { split?: { recipient_id: string; amount: number }[] }[] };
+    expect(body.payments[0].split).toEqual([expect.objectContaining({ recipient_id: 're_washer_test', amount: 100 })]);
+    expect(await prisma.payment.findUniqueOrThrow({ where: { id: split.id } })).toMatchObject({ platformFeePercent: 0, platformFeeCents: 0, recipientCents: 5000 });
+
+    await prisma.paymentRecipient.update({ where: { id: created.recipient }, data: { status: 'affiliation' } });
+    try {
+      process.env.PAGARME_FALLBACK_TO_PLATFORM = 'true';
+      const fallback = await payments.pixFor(await target(`TST-LOJT-${Date.now() % 100000}`), 5000);
+      expect((fake.orders.at(-1)! as { payments: Record<string, unknown>[] }).payments[0]).not.toHaveProperty('split');
+      expect(await prisma.payment.findUniqueOrThrow({ where: { id: fallback.id } })).toMatchObject({ platformFeePercent: 100 });
+    } finally {
+      process.env.PAGARME_FALLBACK_TO_PLATFORM = '';
+      await prisma.paymentRecipient.update({ where: { id: created.recipient }, data: { status: 'active' } });
+    }
   });
 
   it('13. Resumo e lista do dono: só pagamentos do Studio 85, com a área e a comissão real', async () => {
     const summary = await payments.summary();
-    expect(summary.rates).toMatchObject({ commissionPercent: 10, pixCostPercent: 1.19 });
+    expect(summary.rates).toMatchObject({ commissionPercent: 10, storeCommissionPercent: 0, pixCostPercent: 1.19 });
     expect(summary.areas.wash.count + summary.areas.store.count).toBeGreaterThan(0);
     const rows = await payments.list();
     const ours = rows.filter((r) => r.appointment?.customerName === 'Cliente Teste Pagar.me');

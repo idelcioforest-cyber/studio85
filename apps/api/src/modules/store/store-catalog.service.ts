@@ -7,6 +7,7 @@ import {
   StoreStockMovementInput,
   barcodeVariants,
   effectiveStorePrice,
+  STORE_LOW_STOCK_UNITS,
 } from '@autowash/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import { deleteStoredFile, detectImageType, readStoredFile, saveStoredFile } from '../../common/utils/private-storage.util';
@@ -181,7 +182,6 @@ export class StoreCatalogService {
       marginPercent: p.costCents != null && price > 0 ? Math.round(((price - p.costCents) / price) * 1000) / 10 : null,
       barcode: p.barcode,
       stockQty: p.stockQty,
-      minStock: p.minStock,
       trackStock: p.trackStock,
       maxPerOrder: p.maxPerOrder,
       isCold: p.isCold,
@@ -191,7 +191,7 @@ export class StoreCatalogService {
       tint: p.tint,
       imageUrl: imageUrl(p),
       imageSource: p.imageStorageKey ? p.imageSource : null,
-      lowStock: p.trackStock && p.stockQty <= p.minStock,
+      lowStock: p.trackStock && p.stockQty <= STORE_LOW_STOCK_UNITS,
       updatedAt: p.updatedAt,
     };
   }
@@ -210,12 +210,21 @@ export class StoreCatalogService {
     return { success: true, message: 'Produto cadastrado.', product: this.adminProduct(product) };
   }
 
-  async updateProduct(id: string, input: StoreProductInput) {
+  async updateProduct(id: string, input: StoreProductInput, userId: string | null = null) {
     const exists = await this.prisma.storeProduct.findUnique({ where: { id } });
     if (!exists) throw new NotFoundException('Produto não encontrado.');
     await this.assertCategory(input.categoryId);
     await this.assertBarcodeFree(input.barcode, id);
-    const product = await this.prisma.storeProduct.update({ where: { id }, data: this.productData(input) });
+    const product = await this.prisma.$transaction(async (tx) => {
+      const [row] = await tx.$queryRaw<{ stock_qty: number }[]>`SELECT stock_qty FROM store_products WHERE id = ${id} FOR UPDATE`;
+      if (!row) throw new NotFoundException('Produto não encontrado.');
+      const updated = await tx.storeProduct.update({ where: { id }, data: this.productData(input) });
+      // O dono mudou a quantidade no cadastro: vira uma contagem no histórico do Estoque
+      const current = Number(row.stock_qty);
+      if (!input.trackStock || input.stockCount == null || input.stockCount === current) return updated;
+      await this.move(tx, id, { type: 'ADJUSTMENT', delta: input.stockCount - current, reason: 'Contagem no cadastro do produto', userId });
+      return tx.storeProduct.findUniqueOrThrow({ where: { id } });
+    });
     return { success: true, message: 'Produto atualizado.', product: this.adminProduct(product) };
   }
 
@@ -276,7 +285,6 @@ export class StoreCatalogService {
       promoPriceCents: input.promoPriceCents ?? null,
       costCents: input.costCents ?? null,
       barcode: input.barcode,
-      minStock: input.minStock,
       maxPerOrder: input.maxPerOrder ?? null,
       trackStock: input.trackStock,
       isCold: input.isCold,
@@ -387,9 +395,9 @@ export class StoreCatalogService {
     }));
   }
 
-  /** Resumo do estoque: valor parado (custo), itens abaixo do mínimo e esgotados */
+  /** Resumo do estoque: valor parado (custo), itens com estoque baixo (2 ou menos) e esgotados */
   async stockSummary() {
-    const products = await this.prisma.storeProduct.findMany({ where: { trackStock: true }, select: { stockQty: true, minStock: true, costCents: true, isActive: true } });
+    const products = await this.prisma.storeProduct.findMany({ where: { trackStock: true }, select: { stockQty: true, costCents: true, isActive: true } });
     let valueCents = 0;
     let units = 0;
     let low = 0;
@@ -398,7 +406,7 @@ export class StoreCatalogService {
       units += Math.max(0, p.stockQty);
       valueCents += Math.max(0, p.stockQty) * (p.costCents ?? 0);
       if (p.isActive && p.stockQty <= 0) out++;
-      else if (p.isActive && p.stockQty <= p.minStock) low++;
+      else if (p.isActive && p.stockQty <= STORE_LOW_STOCK_UNITS) low++;
     }
     return { valueCents, units, low, out, missingCost: products.filter((p) => p.costCents == null && p.stockQty > 0).length };
   }

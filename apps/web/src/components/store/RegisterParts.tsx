@@ -58,6 +58,8 @@ export interface RegisterSession {
 export const REGISTER_KEY = ['admin', 'store', 'register'];
 const STORE_NAME = 'Conveniência Studio 85';
 export const shortName = (name: string | null) => (name ? name.split(' ').slice(0, 2).join(' ') : 'Entregador');
+/** Quem fechou o caixa (sem ninguém: fechou sozinho à meia-noite) */
+export const closedByText = (name: string | null) => (name ? `por ${shortName(name)}` : 'sozinho à meia-noite');
 const when = (iso: string) => {
   const d = formatDateTime(iso);
   return `${d.date} às ${d.time}`;
@@ -125,7 +127,7 @@ export function printClosing(s: RegisterSession): boolean {
     `<h1>${STORE_NAME}</h1>
 <p class="c b">FECHAMENTO DO CAIXA</p>
 <p>Abertura: ${esc(when(s.openedAt))}<br>${esc(shortName(s.openedBy))}</p>
-${s.closedAt ? `<p>Fechamento: ${esc(when(s.closedAt))}<br>${esc(shortName(s.closedBy))}</p>` : ''}
+${s.closedAt ? `<p>Fechamento: ${esc(when(s.closedAt))}<br>${esc(s.closedBy ? shortName(s.closedBy) : 'Fechou sozinho à meia-noite')}</p>` : ''}
 <hr>
 ${
   t
@@ -136,6 +138,7 @@ ${
     : `<table>${row(['Fundo de troco', s.openingCents])}</table>`
 }
 <table>${s.countedCents != null ? `<tr class="big"><td>CONTADO</td><td class="r">${formatPrice(s.countedCents)}</td></tr>` : ''}</table>
+${s.closedAt && s.countedCents == null ? '<p class="b">Ninguém contou o dinheiro.</p>' : ''}
 ${t?.differenceCents != null ? `<p class="b">${esc(differenceLabel(t.differenceCents).text)}</p>` : ''}
 ${s.closeNote ? `<p>Obs.: ${esc(s.closeNote)}</p>` : ''}
 <hr><p>Assinatura:</p><br><br><hr>`,
@@ -340,11 +343,15 @@ function CashBreakdown({ session }: { session: RegisterSession }) {
 export function ClosedRegisterModal({ session: s, onClose }: { session: RegisterSession; onClose: () => void }) {
   const diff = s.summary?.differenceCents != null ? differenceLabel(s.summary.differenceCents) : null;
   return (
-    <Modal open onClose={onClose} title="Caixa fechado" description={s.closedAt ? `${when(s.closedAt)} por ${shortName(s.closedBy)}` : undefined}>
+    <Modal open onClose={onClose} title="Caixa fechado" description={s.closedAt ? `${when(s.closedAt)} ${closedByText(s.closedBy)}` : undefined}>
       <div className="space-y-4">
         <div className="text-center">
           <p className="text-sm text-ink-muted">Dinheiro contado</p>
-          <p className="text-3xl font-black tabular-nums text-ink">{formatPrice(s.countedCents ?? 0)}</p>
+          {s.countedCents == null ? (
+            <p className="text-xl font-extrabold text-ink">Ninguém contou o dinheiro</p>
+          ) : (
+            <p className="text-3xl font-black tabular-nums text-ink">{formatPrice(s.countedCents)}</p>
+          )}
           {diff && <p className={`mt-1 text-lg font-extrabold ${diff.tone}`}>{diff.text}</p>}
           {!s.summary && <p className="mt-1 text-sm text-ink-muted">O dono confere os valores pelo painel dele.</p>}
         </div>

@@ -1,5 +1,5 @@
 import { Info } from 'lucide-react';
-import { formatPrice } from '../lib/format';
+import { formatPrice, storeSplitText } from '../lib/format';
 
 interface AreaTotals {
   count: number;
@@ -22,6 +22,8 @@ export interface OnlineSummary {
   chargebacks: { count: number; cents: number };
   rates: {
     commissionPercent: number;
+    /** Comissão nas vendas da conveniência (hoje nenhuma) */
+    storeCommissionPercent: number;
     pixCostPercent: number;
     cardPercents: number[];
     maxInstallments: number;
@@ -39,10 +41,14 @@ const payments = (n: number) => `${n} pagamento${n === 1 ? '' : 's'}`;
  */
 export function PagamentosResumo({ data }: { data: OnlineSummary }) {
   const r = data.rates;
+  // A conveniência tem a comissão dela (hoje nenhuma): quando difere da lavagem, o painel diz qual vale onde
+  const storeDiffers = r.storeCommissionPercent !== r.commissionPercent;
+  const washOnly = storeDiffers ? ' na lavagem' : '';
+  const storeHint = !storeDiffers ? '' : r.storeCommissionPercent > 0 ? ` · conveniência ${formatPercent(r.storeCommissionPercent)}` : ' · conveniência sem comissão';
   const lines = [
     { label: 'Vendido online', hint: 'Pix e cartão pagos pelo app', value: formatPrice(data.soldCents) },
     { label: 'Estornado', hint: 'devolvido aos clientes', value: minus(data.refundedCents) },
-    { label: `Comissão da plataforma (${formatPercent(r.commissionPercent)})`, hint: 'sobre o que ficou pago', value: minus(data.platformCents) },
+    { label: `Comissão da plataforma (${formatPercent(r.commissionPercent)}${washOnly})`, hint: `sobre o que ficou pago${storeHint}`, value: minus(data.platformCents) },
     { label: 'Taxa do cartão', hint: 'paga pelo cliente: o app soma ao preço no cartão', value: minus(data.customerFeesCents) },
     { label: `Taxa do Pix (${formatPercent(r.pixCostPercent)})`, hint: 'cobrada pelo Pagar.me; o cliente não paga taxa no Pix', value: minus(data.pixFeesCents) },
     ...(data.chargebacksCents > 0
@@ -50,7 +56,12 @@ export function PagamentosResumo({ data }: { data: OnlineSummary }) {
       : []),
   ];
   const costs = [
-    { name: 'Comissão da plataforma', amount: `${formatPercent(r.commissionPercent)} do valor pago no app`, payer: 'Você', note: 'Sai da sua parte.' },
+    {
+      name: 'Comissão da plataforma',
+      amount: `${formatPercent(r.commissionPercent)} do valor pago no app${washOnly}`,
+      payer: 'Você',
+      note: storeDiffers ? `Sai da sua parte. ${storeSplitText(r.storeCommissionPercent)}` : 'Sai da sua parte.',
+    },
     {
       name: 'Taxa do Pix (Pagar.me)',
       amount: `${formatPercent(r.pixCostPercent)} de cada Pix`,

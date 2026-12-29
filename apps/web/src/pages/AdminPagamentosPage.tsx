@@ -229,7 +229,8 @@ export default function AdminPagamentosPage() {
                     )}
                     {['PAID', 'PARTIALLY_REFUNDED', 'REFUNDED', 'DISPUTED'].includes(p.status) && (
                       <p className="text-xs text-ink-muted">
-                        Para você {formatPrice(p.washerCents)} · comissão {formatPrice(p.platformCents)} ({p.platformFeePercent}%)
+                        Para você {formatPrice(p.washerCents)} ·{' '}
+                        {p.platformFeePercent > 0 ? `comissão ${formatPrice(p.platformCents)} (${p.platformFeePercent}%)` : 'sem comissão'}
                         {p.pixFeeCents > 0 && ` · taxa do Pix ${formatPrice(p.pixFeeCents)}`}
                         {p.customerFeeCents > 0 && ` · taxa paga pelo cliente ${formatPrice(p.customerFeeCents)}`}
                         {p.installments > 1 && ` · ${p.installments}x`}

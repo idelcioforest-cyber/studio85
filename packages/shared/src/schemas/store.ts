@@ -72,6 +72,9 @@ export type StoreChangePaymentInput = z.infer<typeof StoreChangePaymentSchema>;
 
 // ---------------------------------------------------------------- dono
 
+/** Com esta quantidade ou menos, o painel avisa para repor (igual para todos os produtos: o dono não configura) */
+export const STORE_LOW_STOCK_UNITS = 2;
+
 export const StoreProductSchema = z
   .object({
     categoryId: z.string().uuid('Escolha a categoria'),
@@ -88,7 +91,6 @@ export const StoreProductSchema = z
       .optional()
       .nullable()
       .transform((v) => (v ? v : null)),
-    minStock: z.number().int().min(0).max(100_000).default(0),
     maxPerOrder: z.number().int().min(1).max(99).optional().nullable(),
     trackStock: z.boolean().default(true),
     isCold: z.boolean().default(false),
@@ -102,6 +104,8 @@ export const StoreProductSchema = z
       .nullable(),
     // Só no cadastro: quantidade que já está na prateleira (vira uma entrada de estoque)
     initialStock: z.number().int().min(0).max(100_000).optional(),
+    // Só na edição: quantidade contada agora, quando o dono muda o número (vira uma contagem no histórico do Estoque)
+    stockCount: z.number().int().min(0).max(100_000).optional().nullable(),
   })
   .refine((p) => p.promoPriceCents == null || p.promoPriceCents < p.priceCents, {
     message: 'O preço promocional precisa ser menor que o preço normal',

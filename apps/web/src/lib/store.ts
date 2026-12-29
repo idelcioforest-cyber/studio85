@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { StoreDayHours, StoreFulfillment, StoreOrderStatus, StoreOpenState, StorePaymentMethod } from '@autowash/shared';
 import { api } from './api';
+import { track } from './analytics';
 
 // ---------------------------------------------------------------- tipos
 
@@ -271,6 +272,8 @@ export const cartActions = {
   add(productId: string, by = 1, max = 99) {
     const current = cart.find((i) => i.productId === productId)?.quantity ?? 0;
     this.set(productId, Math.min(max, current + by));
+    // Medição anônima: pôs produto na sacola (a sacola é só do cliente; a equipe vende pelo caixa)
+    track('store_add');
   },
   clear() {
     writeCart([]);

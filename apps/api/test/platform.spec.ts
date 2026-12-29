@@ -93,20 +93,87 @@ describe('Super admin: acesso e indicadores', () => {
     expect(after.abandoned - before.abandoned).toBe(1);
   });
 
-  it('4. Comissão: no modo temporário o Pix cai inteiro na conta da plataforma, mas só os 5% contam como comissão', async () => {
+  it('4. Comissão: no modo temporário o Pix cai inteiro na conta da plataforma, mas só os 5% da lavagem contam (a conveniência não tem)', async () => {
     const before = (await platform.overview(1)).online;
-    const order = await prisma.order.create({ data: { subtotalCents: 300, totalCents: 300, status: 'PAID' } });
+    const tag = Date.now().toString(36).slice(-6).toUpperCase();
+    const store = await prisma.storeOrder.create({
+      data: {
+        code: `TST-${tag}`,
+        fulfillment: 'PICKUP',
+        paymentMethod: 'PIX_ONLINE',
+        customerName: 'Teste comissão',
+        subtotalCents: 300,
+        totalCents: 300,
+        deliveryCode: '0000',
+        etaMinMinutes: 10,
+        etaMaxMinutes: 20,
+      },
+    });
+    const wash = await prisma.order.create({ data: { subtotalCents: 300, totalCents: 300, status: 'PAID' } });
+    const shop = await prisma.order.create({ data: { storeOrderId: store.id, subtotalCents: 300, totalCents: 300, status: 'PAID' } });
     try {
-      await prisma.payment.create({
-        data: { orderId: order.id, provider: 'PAGARME', method: 'PIX', amountCents: 300, status: 'PAID', paidAt: new Date(), platformFeePercent: 100, platformFeeCents: 300, recipientCents: 0 },
-      });
+      for (const order of [wash, shop]) {
+        await prisma.payment.create({
+          data: { orderId: order.id, provider: 'PAGARME', method: 'PIX', amountCents: 300, status: 'PAID', paidAt: new Date(), platformFeePercent: 100, platformFeeCents: 300, recipientCents: 0 },
+        });
+      }
       const after = (await platform.overview(1)).online;
-      expect(after.count - before.count).toBe(1);
-      expect(after.netCents - before.netCents).toBe(300);
+      expect(after.count - before.count).toBe(2);
+      expect(after.netCents - before.netCents).toBe(600);
+      // 5% dos R$ 3,00 da lavagem; nada dos R$ 3,00 da conveniência
       expect(after.platformFeeCents - before.platformFeeCents).toBe(15);
     } finally {
-      await prisma.payment.deleteMany({ where: { orderId: order.id } });
-      await prisma.order.delete({ where: { id: order.id } });
+      await prisma.payment.deleteMany({ where: { orderId: { in: [wash.id, shop.id] } } });
+      await prisma.order.deleteMany({ where: { id: { in: [wash.id, shop.id] } } });
+      await prisma.storeOrder.delete({ where: { id: store.id } });
+    }
+  });
+
+  it('5. O que chama atenção: conveniência x estética automotiva por etapa, e as vendas da conveniência sem cancelados', async () => {
+    const before = await platform.overview(1);
+    // Aba 1 viu a loja, pôs na sacola e pediu; aba 2 viu a loja e a estética automotiva
+    for (const type of ['store_view', 'store_add', 'store_order'] as const) await platform.recordEvent({ type, sessionId: sessions[0] }, browser);
+    await platform.recordEvent({ type: 'store_view', sessionId: sessions[0] }, browser); // repetida
+    await platform.recordEvent({ type: 'store_view', sessionId: sessions[1] }, browser);
+    await platform.recordEvent({ type: 'wash_view', sessionId: sessions[1] }, browser);
+
+    const code = Date.now().toString(36).slice(-6).toUpperCase();
+    const order = (suffix: string, data: Record<string, unknown>) =>
+      prisma.storeOrder.create({
+        data: { code: `TS${suffix}-${code}`, paymentMethod: 'CASH', customerName: 'Teste atenção', subtotalCents: 0, totalCents: 0, deliveryCode: '0000', etaMinMinutes: 10, etaMaxMinutes: 20, ...data } as never,
+      });
+    const created = [
+      await order('A', { fulfillment: 'DELIVERY', status: 'DELIVERED', userId: ids.client, subtotalCents: 2000, totalCents: 2000 }),
+      await order('B', { fulfillment: 'COUNTER', status: 'DELIVERED', subtotalCents: 500, totalCents: 500 }),
+      await order('C', { fulfillment: 'PICKUP', status: 'CANCELLED', userId: ids.client, subtotalCents: 900, totalCents: 900 }),
+      await order('D', { fulfillment: 'PICKUP', status: 'AWAITING_PAYMENT', userId: ids.client, subtotalCents: 700, totalCents: 700 }),
+    ];
+    const product = `Produto atencao ${code}`;
+    await prisma.storeOrderItem.create({ data: { orderId: created[0].id, name: product, unitPriceCents: 40, quantity: 500, totalCents: 2000 } });
+    await prisma.storeOrderItem.create({ data: { orderId: created[2].id, name: product, unitPriceCents: 1, quantity: 900, totalCents: 900 } });
+    const unpaid = `Produto sem pagar ${code}`;
+    await prisma.storeOrderItem.create({ data: { orderId: created[3].id, name: unpaid, unitPriceCents: 1, quantity: 700, totalCents: 700 } });
+    try {
+      const after = await platform.overview(1);
+      expect(after.attention.store.views - before.attention.store.views).toBe(2);
+      expect(after.attention.store.interested - before.attention.store.interested).toBe(1);
+      expect(after.attention.store.done - before.attention.store.done).toBe(1);
+      expect(after.attention.wash.views - before.attention.wash.views).toBe(1);
+      expect(after.series.at(-1)!.storeViews - before.series.at(-1)!.storeViews).toBe(2);
+
+      // Os outros testes da loja rodam ao mesmo tempo no mesmo banco: os totais gerais sobem pelo menos isto
+      expect(after.store.appOrders - before.store.appOrders).toBeGreaterThanOrEqual(1);
+      expect(after.store.counterSales - before.store.counterSales).toBeGreaterThanOrEqual(1);
+      expect(after.store.cancelled - before.store.cancelled).toBeGreaterThanOrEqual(1);
+      expect(after.store.revenueCents - before.store.revenueCents).toBeGreaterThanOrEqual(2500);
+      expect(after.store.deliveries - before.store.deliveries).toBeGreaterThanOrEqual(1);
+      expect(after.store.buyers - before.store.buyers).toBeGreaterThanOrEqual(1);
+      expect(after.series.at(-1)!.storeSales - before.series.at(-1)!.storeSales).toBeGreaterThanOrEqual(2);
+      // Mais vendidos (nomes só deste teste): as 900 unidades do cancelado e as 700 do Pix sem confirmar não contam
+      expect(after.topProducts.find((p) => p.name === product)?.quantity).toBe(500);
+      expect(after.topProducts.some((p) => p.name === unpaid)).toBe(false);
+    } finally {
+      await prisma.storeOrder.deleteMany({ where: { id: { in: created.map((o) => o.id) } } });
     }
   });
 });

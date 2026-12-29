@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Save } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
-import { centsToInput, parsePriceInput } from '../lib/format';
+import { centsToInput, parsePriceInput, storeSplitText } from '../lib/format';
 
 export interface RecipientView {
   type: 'individual' | 'corporation';
@@ -104,10 +104,12 @@ function fromView(r: RecipientView | null): typeof blank {
 export function RecipientForm({
   recipient,
   platformFeePercent,
+  storeFeePercent,
   onSaved,
 }: {
   recipient: RecipientView | null;
   platformFeePercent: number;
+  storeFeePercent: number;
   onSaved: (message: string) => void;
 }) {
   const queryClient = useQueryClient();
@@ -273,7 +275,8 @@ export function RecipientForm({
       <section className="space-y-1 rounded-xl border border-line bg-subtle p-4" aria-labelledby="rc-split">
         <h3 id="rc-split" className="text-base font-bold text-ink">Divisão de cada pagamento online</h3>
         <p className="text-sm text-ink">
-          {100 - platformFeePercent}% para a estética automotiva e {platformFeePercent}% de comissão da plataforma, separados na hora pelo Pagar.me.
+          Na lavagem, {100 - platformFeePercent}% para a estética automotiva e {platformFeePercent}% de comissão da plataforma, separados na hora pelo
+          Pagar.me. {storeSplitText(storeFeePercent)}
         </p>
         <p className="text-xs text-ink-muted">
           A estética automotiva paga as taxas do Pix e do cartão (a do cartão é repassada ao cliente), os centavos de arredondamento e

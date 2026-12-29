@@ -43,6 +43,8 @@ export interface OnlineChargeTarget {
   itemCode: string;
   itemDescription: string;
   metadata: Record<string, string>;
+  /** Venda da conveniência: tem a comissão dela (hoje nenhuma), não a da lavagem */
+  store?: boolean;
 }
 
 /** Pagamento mudou de situação (pago, expirado, estornado...): outros módulos reagem (ex.: a conveniência) */
@@ -314,8 +316,10 @@ export class PagarmePaymentsService {
         approvedById: adminUserId,
       },
     });
-    const updated = await this.applyCharge(charge, payment.id);
-    return { success: true, message: `Estorno de ${formatBRL(amount)} enviado ao Pagar.me.`, payment: this.adminRow(updated!) };
+    await this.applyCharge(charge, payment.id);
+    // Relido com o pedido: a linha mostra a área e a comissão certas (a conveniência não tem comissão)
+    const updated = await this.prisma.payment.findUniqueOrThrow({ where: { id: payment.id }, include: ADMIN_ROW_INCLUDE });
+    return { success: true, message: `Estorno de ${formatBRL(amount)} enviado ao Pagar.me.`, payment: this.adminRow(updated) };
   }
 
   async list(from?: string, to?: string) {
@@ -364,7 +368,7 @@ export class PagarmePaymentsService {
         pending.cents += p.amountCents;
       }
       if (!SETTLED.includes(p.status)) continue;
-      const share = paymentShares(p, rates);
+      const share = paymentShares({ ...p, store: Boolean(p.order.storeOrderId) }, rates);
       totals.soldCents += p.amountCents;
       totals.refundedCents += p.refundedCents;
       // Estorno desfaz a divisão na proporção: a comissão incide só sobre o que ficou
@@ -399,6 +403,7 @@ export class PagarmePaymentsService {
       chargebacks,
       rates: {
         commissionPercent: rates.commissionPercent,
+        storeCommissionPercent: rates.storeCommissionPercent,
         pixCostPercent: rates.pixCostPercent,
         cardPercents: fees.cardPercentBp.map((bp) => bp / 100),
         maxInstallments: fees.maxInstallments,
@@ -409,7 +414,7 @@ export class PagarmePaymentsService {
   }
 
   private shareRates(): ShareRates {
-    return { commissionPercent: pagarmeConfig.platformFeePercent, pixCostPercent: pagarmeConfig.pixCostPercent };
+    return pagarmeConfig.shareRates;
   }
 
   async view(p: Payment) {
@@ -435,17 +440,18 @@ export class PagarmePaymentsService {
     };
   }
 
-  private adminRow(p: AdminPaymentRow | Payment) {
-    const order = 'order' in p ? (p as AdminPaymentRow).order : null;
-    const appointment = order?.appointment ?? null;
-    const share = SETTLED.includes(p.status) ? paymentShares(p, this.shareRates()) : null;
+  private adminRow(p: AdminPaymentRow) {
+    const order = p.order;
+    const appointment = order.appointment ?? null;
+    const shares = paymentShares({ ...p, store: Boolean(order.storeOrderId) }, this.shareRates());
+    const share = SETTLED.includes(p.status) ? shares : null;
     return {
       id: p.id,
       status: p.status,
       method: p.method,
       amountCents: p.amountCents,
       refundedCents: p.refundedCents,
-      platformFeePercent: share?.commissionPercent ?? (p.platformFeePercent === ON_PLATFORM_ACCOUNT_PERCENT ? pagarmeConfig.platformFeePercent : (p.platformFeePercent ?? 0)),
+      platformFeePercent: shares.commissionPercent,
       customerFeeCents: p.customerFeeCents,
       installments: p.installments,
       platformCents: share?.commissionCents ?? 0,
@@ -458,9 +464,9 @@ export class PagarmePaymentsService {
       failureReason: p.failureReason,
       card: p.cardLast4 ? { brand: p.cardBrand, last4: p.cardLast4 } : null,
       chargeId: p.providerTransactionId,
-      area: order ? (order.storeOrderId ? 'STORE' : 'WASH') : null,
+      area: order.storeOrderId ? 'STORE' : 'WASH',
       // Mensalidade de assinatura não tem agendamento
-      isSubscription: Boolean(order?.subscriptionId),
+      isSubscription: Boolean(order.subscriptionId),
       appointment: appointment
         ? {
             code: appointment.readableCode,
@@ -587,7 +593,8 @@ export class PagarmePaymentsService {
     const user = target.user;
     const washer = await this.recipients.activeWasher();
     // Modo temporário sem recebedor do lava-jato: o valor todo fica na conta da plataforma, sem divisão
-    const feePercent = washer ? this.recipients.feePercentFor(washer) : ON_PLATFORM_ACCOUNT_PERCENT;
+    const agreedPercent = target.store ? pagarmeConfig.storeFeePercent : this.recipients.feePercentFor(washer);
+    const feePercent = washer ? agreedPercent : ON_PLATFORM_ACCOUNT_PERCENT;
     const split = washer ? buildSplit(washer.pagarmeRecipientId!, pagarmeConfig.platformRecipientId, feePercent) : undefined;
     const amount = price.totalCents;
     const platformCents = platformShareCents(amount, feePercent);

@@ -1,15 +1,17 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Prisma, StoreCashSession, StoreOrder, StorePaymentMethod } from '@prisma/client';
 import {
   StoreCounterSaleInput,
   StoreRegisterCloseInput,
   StoreRegisterMovementInput,
   StoreRegisterOpenInput,
+  STORE_TIMEZONE,
   canManage,
   effectiveStorePrice,
   storePaymentLabels,
 } from '@autowash/shared';
 import { PrismaService } from '../../prisma/prisma.service';
+import { addDays, toZonedDateString, zonedTimeToUtc } from '../../common/utils/timezone.util';
 import { StoreCatalogService } from './store-catalog.service';
 import { generateStoreOrderCode } from './store-code.util';
 
@@ -26,24 +28,75 @@ type Movement = Prisma.StoreCashMovementGetPayload<{ include: typeof MOVEMENT_IN
 const money = (cents: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(cents / 100);
 const isDuplicate = (error: unknown) => error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
 
+export const AUTO_CLOSE_NOTE = 'Fechado sozinho à meia-noite: ninguém fechou o caixa nem contou o dinheiro.';
+const COUNTED_AFTER_NOTE = 'Fechado sozinho à meia-noite; o dinheiro foi contado logo depois.';
+
+/** Meia-noite (no horário da loja) do fim do dia em que o caixa abriu: o caixa não passa disso */
+export const registerMidnight = (openedAt: Date) =>
+  zonedTimeToUtc(addDays(toZonedDateString(openedAt, STORE_TIMEZONE), 1), '00:00', STORE_TIMEZONE);
+
 /**
  * Caixa da conveniência. A venda de balcão é um pedido já pago e entregue (entra no painel de vendas e
  * baixa o estoque como qualquer outro); o livro do caixa guarda o dinheiro que entrou e saiu até o fechamento.
  */
 @Injectable()
-export class StoreRegisterService {
+export class StoreRegisterService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(StoreRegisterService.name);
+  private sweeper: NodeJS.Timeout | null = null;
+
   constructor(
     private prisma: PrismaService,
     private catalog: StoreCatalogService,
   ) {}
 
+  // Confere a cada minuto: caixa esquecido aberto fecha sozinho à meia-noite
+  onModuleInit() {
+    this.sweeper = setInterval(() => {
+      this.closeOverdue().catch((error) => this.logger.warn(`Fechamento da meia-noite falhou: ${(error as Error).message}`));
+    }, 60_000);
+    this.sweeper.unref?.();
+  }
+
+  onModuleDestroy() {
+    if (this.sweeper) clearInterval(this.sweeper);
+  }
+
+  /**
+   * Caixa que passou da meia-noite aberto fecha sozinho com a hora da meia-noite, sem contagem (o dinheiro
+   * esperado fica guardado). Roda também antes de cada ação no caixa, para nada do dia seguinte cair nele.
+   */
+  async closeOverdue(now = new Date()): Promise<boolean> {
+    const open = await this.prisma.storeCashSession.findUnique({ where: { openKey: OPEN_KEY }, select: { openedAt: true } });
+    if (!open || registerMidnight(open.openedAt) > now) return false;
+    return this.prisma.$transaction(async (tx) => {
+      const session = await this.findOpenLocked(tx);
+      if (!session) return false;
+      const midnight = registerMidnight(session.openedAt);
+      if (midnight > now) return false;
+      await tx.storeCashSession.update({
+        where: { id: session.id },
+        data: {
+          openKey: null,
+          closedAt: midnight,
+          closedById: null,
+          expectedCents: await this.cashInDrawer(tx, session),
+          countedCents: null,
+          closeNote: AUTO_CLOSE_NOTE,
+        },
+      });
+      return true;
+    }, TX);
+  }
+
   /** Caixa aberto agora (ou nenhum), com o que passou por ele. Os totais só vão para o dono. */
   async current(user: Staff) {
+    await this.closeOverdue();
     const session = await this.prisma.storeCashSession.findUnique({ where: { openKey: OPEN_KEY } });
     return { session: session ? await this.report(session, canManage(user.roles)) : null };
   }
 
   async open(input: StoreRegisterOpenInput, user: Staff) {
+    await this.closeOverdue();
     try {
       await this.prisma.storeCashSession.create({ data: { openKey: OPEN_KEY, openingCents: input.openingCents, openedById: user.id } });
     } catch (error) {
@@ -55,6 +108,7 @@ export class StoreRegisterService {
 
   /** Reforço de troco ou retirada de dinheiro */
   async move(input: StoreRegisterMovementInput, user: Staff) {
+    await this.closeOverdue();
     await this.prisma.$transaction(async (tx) => {
       const session = await this.lockOpen(tx);
       if (input.type === 'WITHDRAWAL' && input.amountCents > (await this.cashInDrawer(tx, session))) {
@@ -77,7 +131,19 @@ export class StoreRegisterService {
   /** Fecha com o dinheiro contado. O funcionário conta às cegas; a diferença aparece só para o dono. */
   async close(input: StoreRegisterCloseInput, user: Staff) {
     const closed = await this.prisma.$transaction(async (tx) => {
-      const session = await this.lockOpen(tx);
+      const session = await this.findOpenLocked(tx);
+      if (!session) {
+        // Fechou sozinho à meia-noite enquanto a pessoa contava: a contagem vale para esse caixa
+        const auto = await tx.storeCashSession.findFirst({
+          where: { closedById: null, countedCents: null, closeNote: AUTO_CLOSE_NOTE, closedAt: { gte: new Date(Date.now() - 6 * 3_600_000) } },
+          orderBy: { closedAt: 'desc' },
+        });
+        if (!auto) throw new ConflictException('O caixa está fechado. Abra o caixa para continuar.');
+        return tx.storeCashSession.update({
+          where: { id: auto.id },
+          data: { closedById: user.id, countedCents: input.countedCents, closeNote: input.note ?? COUNTED_AFTER_NOTE },
+        });
+      }
       return tx.storeCashSession.update({
         where: { id: session.id },
         data: {
@@ -101,6 +167,7 @@ export class StoreRegisterService {
   async sell(input: StoreCounterSaleInput, user: Staff) {
     const repeated = await this.prisma.storeOrder.findUnique({ where: { id: input.saleId } });
     if (repeated) return this.sameSale(repeated, input);
+    await this.closeOverdue();
     if (input.discountCents > 0 && !canManage(user.roles)) throw new ForbiddenException('Só o dono ou o gerente dá desconto.');
 
     const quantities = new Map<string, number>();
@@ -194,6 +261,7 @@ export class StoreRegisterService {
 
   /** Cancela uma venda do balcão (só o dono): devolve o estoque e tira o valor do caixa que está aberto */
   async cancelSale(id: string, reason: string, user: Staff) {
+    await this.closeOverdue();
     const order = await this.prisma.$transaction(async (tx) => {
       const session = await this.lockOpen(tx, 'Abra o caixa para cancelar: o valor devolvido ao cliente sai do caixa aberto.');
       const moved = await tx.storeOrder.updateMany({
@@ -223,6 +291,7 @@ export class StoreRegisterService {
    * Devolve false se o caixa está fechado (a entrega não espera por isso).
    */
   async recordAppOrder(order: StoreOrder, reason: string, userId: string | null): Promise<boolean> {
+    await this.closeOverdue();
     return this.prisma.$transaction(async (tx) => {
       const session = await this.findOpenLocked(tx);
       if (!session) return false;
@@ -252,8 +321,9 @@ export class StoreRegisterService {
       closedBy: nameOf(s.closedById),
       soldCents: soldBy.get(s.id) ?? 0,
       expectedCents: s.expectedCents ?? 0,
-      countedCents: s.countedCents ?? 0,
-      differenceCents: (s.countedCents ?? 0) - (s.expectedCents ?? 0),
+      // Fechado sozinho à meia-noite: ninguém contou, então não há diferença para mostrar
+      countedCents: s.countedCents,
+      differenceCents: s.countedCents == null ? null : s.countedCents - (s.expectedCents ?? 0),
       closeNote: s.closeNote,
     }));
   }

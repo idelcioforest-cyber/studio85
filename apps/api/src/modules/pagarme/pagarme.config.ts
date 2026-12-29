@@ -18,10 +18,15 @@ export const pagarmeConfig = {
   get platformRecipientId(): string {
     return process.env.PAGARME_PLATFORM_RECIPIENT_ID || '';
   },
-  /** Comissão da plataforma: 5% (o restante, 95%, é do lava-jato, que paga as taxas e responde pelo risco) */
+  /** Comissão da plataforma na lavagem: 5% (o restante, 95%, é do lava-jato, que paga as taxas e responde pelo risco) */
   get platformFeePercent(): number {
     const value = Number(process.env.PAGARME_PLATFORM_FEE_PERCENT ?? 5);
     return Number.isInteger(value) && value >= 0 && value <= 100 ? value : 5;
+  },
+  /** Comissão da plataforma nas vendas da conveniência: hoje nenhuma (a plataforma acerta com o dono à parte) */
+  get storeFeePercent(): number {
+    const value = Number(process.env.PAGARME_STORE_FEE_PERCENT || 0);
+    return Number.isInteger(value) && value >= 0 && value <= 100 ? value : 0;
   },
   get sourceTag(): string {
     return process.env.PAGARME_SOURCE_TAG || 'studio85';
@@ -57,6 +62,10 @@ export const pagarmeConfig = {
   get pixCostPercent(): number {
     const value = Number(process.env.PAGARME_PIX_COST_PERCENT || '1.19');
     return Number.isFinite(value) && value >= 0 && value <= 10 ? value : 1.19;
+  },
+  /** Comissões e taxa do Pix das contas do painel (paymentShares) */
+  get shareRates(): { commissionPercent: number; storeCommissionPercent: number; pixCostPercent: number } {
+    return { commissionPercent: this.platformFeePercent, storeCommissionPercent: this.storeFeePercent, pixCostPercent: this.pixCostPercent };
   },
   /** Basta a chave secreta para cadastrar e consultar o recebedor do lava-jato */
   get apiReady(): boolean {

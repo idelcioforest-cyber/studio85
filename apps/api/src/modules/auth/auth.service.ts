@@ -20,12 +20,16 @@ import {
   ResetPasswordInput,
   CompleteProfileInput,
   FirstPasswordInput,
+  UpdateProfileInput,
   UserRole,
+  maskCPF,
 } from '@autowash/shared';
+import { Prisma } from '@prisma/client';
 import {
   hashPassword,
   verifyPassword,
   encryptSensitiveData,
+  decryptSensitiveData,
   generateLookupHash,
   generateSecureCode,
   timingSafeCompare,
@@ -592,6 +596,49 @@ export class AuthService {
   /**
    * Obtém os dados completos do usuário logado
    */
+  /** "Meus dados": o que o cliente confere na conta. O CPF volta só mascarado (123.***.***-45). */
+  async profile(userId: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { name: true, email: true, phone: true, cpfEncrypted: true } });
+    if (!user) throw new UnauthorizedException('Usuário não encontrado.');
+    let cpf: string | null = null;
+    if (user.cpfEncrypted) {
+      try {
+        cpf = maskCPF(decryptSensitiveData(user.cpfEncrypted));
+      } catch {
+        cpf = '***.***.***-**';
+      }
+    }
+    return { name: user.name, email: user.email, phone: user.phone, cpf };
+  }
+
+  /**
+   * O cliente corrige nome e celular. O CPF só entra se a conta ainda não tem: trocar um CPF já gravado
+   * (ou o e-mail, que é o login) fica com a equipe, que confere quem está pedindo.
+   */
+  async updateProfile(userId: string, input: UpdateProfileInput) {
+    const current = await this.prisma.user.findUnique({ where: { id: userId }, select: { cpfEncrypted: true } });
+    if (!current) throw new UnauthorizedException('Usuário não encontrado.');
+    const data: Prisma.UserUpdateInput = { name: input.name, phone: input.phone };
+    if (input.cpf) {
+      if (current.cpfEncrypted) throw new BadRequestException('O CPF já está na sua conta. Para corrigir, fale com o Studio 85.');
+      const lookupHash = generateLookupHash(input.cpf);
+      const owner = await this.prisma.user.findFirst({ where: { cpfLookupHash: lookupHash, NOT: { id: userId } }, select: { id: true } });
+      if (owner) throw new ConflictException('Este CPF já está cadastrado em outra conta. Fale com o Studio 85.');
+      data.cpfEncrypted = encryptSensitiveData(input.cpf);
+      data.cpfLookupHash = lookupHash;
+    }
+    try {
+      await this.prisma.user.update({ where: { id: userId }, data });
+    } catch (error) {
+      // Outra conta gravou o mesmo CPF ao mesmo tempo
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException('Este CPF já está cadastrado em outra conta. Fale com o Studio 85.');
+      }
+      throw error;
+    }
+    return { success: true, message: 'Seus dados foram salvos.', profile: await this.profile(userId) };
+  }
+
   async getMe(userId: string) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },

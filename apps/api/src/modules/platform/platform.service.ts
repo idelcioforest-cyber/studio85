@@ -19,7 +19,8 @@ const CLIENTS: Prisma.UserWhereInput = {
 const BOT_AGENT = /bot|crawl|spider|slurp|headless|lighthouse|preview|facebookexternalhit|whatsapp|curl|python|axios/i;
 
 /**
- * Indicadores do dono da plataforma: uso do app, cadastros, agendamentos e funil do agendamento.
+ * Indicadores do dono da plataforma: quem entra, o que mais chama atenção (conveniência ou estética automotiva),
+ * vendas da conveniência, cadastros, agendamentos e onde as pessoas desistem.
  */
 @Injectable()
 export class PlatformService {
@@ -55,6 +56,8 @@ export class PlatformService {
       whatsappSent,
       topServices,
       unfinished,
+      storeOrders,
+      topProducts,
     ] = await Promise.all([
       this.prisma.user.count({ where: { ...CLIENTS, status: { in: ['ACTIVE', 'PENDING_VERIFICATION'] } } }),
       this.prisma.user.findMany({ where: { ...CLIENTS, createdAt: period }, select: { createdAt: true } }),
@@ -69,7 +72,15 @@ export class PlatformService {
       this.prisma.customerSubscription.count({ where: { status: 'ACTIVE' } }),
       this.prisma.payment.findMany({
         where: { provider: 'PAGARME', status: { in: ['PAID', 'PARTIALLY_REFUNDED', 'REFUNDED'] }, paidAt: period },
-        select: { status: true, method: true, amountCents: true, refundedCents: true, platformFeePercent: true, customerFeeCents: true },
+        select: {
+          status: true,
+          method: true,
+          amountCents: true,
+          refundedCents: true,
+          platformFeePercent: true,
+          customerFeeCents: true,
+          order: { select: { storeOrderId: true } },
+        },
       }),
       this.prisma.whatsAppMessage.count({ where: { status: 'SENT', createdAt: period } }),
       this.prisma.appointmentService.groupBy({
@@ -85,19 +96,44 @@ export class PlatformService {
         orderBy: { createdAt: 'desc' },
         take: 20,
       }),
+      // Conveniência: pedidos do app (entrega ou retirada) e vendas no balcão. Pix ou cartão ainda sem confirmar não conta.
+      this.prisma.storeOrder.findMany({
+        where: { createdAt: period, status: { not: 'AWAITING_PAYMENT' } },
+        select: { createdAt: true, status: true, fulfillment: true, totalCents: true, userId: true },
+      }),
+      this.prisma.storeOrderItem.groupBy({
+        by: ['name'],
+        where: { order: { createdAt: period, status: { notIn: ['AWAITING_PAYMENT', 'CANCELLED'] } } },
+        _sum: { quantity: true },
+        orderBy: { _sum: { quantity: 'desc' } },
+        take: 8,
+      }),
     ]);
 
     // Série por dia: visitas, clientes que entraram, cadastros e agendamentos (app e equipe)
     const series = new Map(
       Array.from({ length: days }, (_, i) => addDays(from, i)).map((day) => [
         day,
-        { day, visits: 0, activeUsers: 0, signups: 0, bookingsApp: 0, bookingsStaff: 0 },
+        { day, visits: 0, activeUsers: 0, signups: 0, bookingsApp: 0, bookingsStaff: 0, storeViews: 0, washViews: 0, storeSales: 0 },
       ]),
     );
-    const funnel = { visit: 0, booking_open: 0, booking_slot: 0, booking_done: 0 } as Record<string, number>;
+    const funnel: Record<string, number> = {
+      visit: 0,
+      booking_open: 0,
+      booking_slot: 0,
+      booking_done: 0,
+      store_view: 0,
+      store_add: 0,
+      store_order: 0,
+      wash_view: 0,
+    };
     for (const e of events) {
       if (e.type in funnel) funnel[e.type] += e._count._all;
-      if (e.type === 'visit') series.get(e.day)!.visits += e._count._all;
+      const point = series.get(e.day);
+      if (!point) continue;
+      if (e.type === 'visit') point.visits += e._count._all;
+      if (e.type === 'store_view') point.storeViews += e._count._all;
+      if (e.type === 'wash_view') point.washViews += e._count._all;
     }
     for (const a of activity) {
       const point = series.get(a.day);
@@ -122,13 +158,42 @@ export class PlatformService {
       if (a.status === 'DELIVERED') bookings.delivered++;
     }
 
+    // Conveniência no período: o que valeu (sem os cancelados) e quantos clientes diferentes compraram pelo app
+    const store = { appOrders: 0, counterSales: 0, revenueCents: 0, averageTicketCents: 0, buyers: 0, deliveries: 0, pickups: 0, cancelled: 0 };
+    const buyers = new Set<string>();
+    for (const o of storeOrders) {
+      if (o.status === 'CANCELLED') {
+        store.cancelled++;
+        continue;
+      }
+      store.revenueCents += o.totalCents;
+      const point = series.get(dayOf(o.createdAt));
+      if (point) point.storeSales++;
+      if (o.fulfillment === 'COUNTER') {
+        store.counterSales++;
+        continue;
+      }
+      store.appOrders++;
+      if (o.fulfillment === 'DELIVERY') store.deliveries++;
+      else store.pickups++;
+      if (o.userId) buyers.add(o.userId);
+    }
+    store.buyers = buyers.size;
+    const sales = store.appOrders + store.counterSales;
+    store.averageTicketCents = sales ? Math.round(store.revenueCents / sales) : 0;
+
     const servicesActive = services.find((s) => s.isActive)?._count._all ?? 0;
     const servicesInactive = services.find((s) => !s.isActive)?._count._all ?? 0;
-    // Comissão de verdade (5%): no modo temporário o pagamento cai inteiro na conta da plataforma, mas só a comissão é dela
-    const rates = { commissionPercent: pagarmeConfig.platformFeePercent, pixCostPercent: pagarmeConfig.pixCostPercent };
-    const onlineShares = online.map((p) => paymentShares(p, rates));
+    // Comissão de verdade (5% na lavagem, nenhuma na conveniência): no modo temporário o pagamento cai inteiro na conta
+    // da plataforma, mas só a comissão é dela
+    const rates = pagarmeConfig.shareRates;
+    const onlineShares = online.map((p) => ({ store: Boolean(p.order.storeOrderId), ...paymentShares({ ...p, store: Boolean(p.order.storeOrderId) }, rates) }));
     const onlineNet = onlineShares.reduce((sum, s) => sum + s.netCents, 0);
     const onlineCommission = onlineShares.reduce((sum, s) => sum + s.commissionCents, 0);
+    const onlineArea = (store: boolean) => {
+      const rows = onlineShares.filter((s) => s.store === store);
+      return { count: rows.length, netCents: rows.reduce((sum, s) => sum + s.netCents, 0) };
+    };
 
     return {
       period: { from, to: today, days },
@@ -149,10 +214,23 @@ export class PlatformService {
         // Abriram o agendamento e não confirmaram
         abandoned: Math.max(0, funnel.booking_open - funnel.booking_done),
       },
+      // O que mais chamou atenção: quem viu, quem se interessou e quem fechou, em cada área
+      attention: {
+        store: { views: funnel.store_view, interested: funnel.store_add, done: funnel.store_order },
+        wash: { views: funnel.wash_view, interested: funnel.booking_open, done: funnel.booking_done },
+      },
+      store,
+      topProducts: topProducts.map((p) => ({ name: p.name, quantity: p._sum.quantity ?? 0 })),
       bookings,
       catalog: { servicesActive, servicesInactive, categories },
       subscriptionsActive,
-      online: { count: online.length, netCents: onlineNet, platformFeeCents: onlineCommission },
+      online: {
+        count: online.length,
+        netCents: onlineNet,
+        platformFeeCents: onlineCommission,
+        store: onlineArea(true),
+        wash: onlineArea(false),
+      },
       whatsappSent,
       topServices: topServices.map((s) => ({ name: s.serviceNameSnapshot, count: s._count._all })),
       unfinishedSignups: unfinished.map((u) => ({

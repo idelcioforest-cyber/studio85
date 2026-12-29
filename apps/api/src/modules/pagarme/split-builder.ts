@@ -51,8 +51,10 @@ export function platformShareCents(amountCents: number, platformFeePercent: numb
 export const ON_PLATFORM_ACCOUNT_PERCENT = 100;
 
 export interface ShareRates {
-  /** Comissão combinada da plataforma, em % */
+  /** Comissão combinada da plataforma na lavagem, em % */
   commissionPercent: number;
+  /** Comissão combinada nas vendas da conveniência, em % (hoje nenhuma) */
+  storeCommissionPercent: number;
   /** Taxa do Pix no contrato com o Pagar.me, em % (sai da estética automotiva) */
   pixCostPercent: number;
 }
@@ -77,14 +79,17 @@ export interface PaymentShares {
  * Como um pagamento recebido se divide hoje. Todo custo e risco fica com a estética automotiva:
  * ela paga a taxa do Pix e o arredondamento; a plataforma fica só com a comissão sobre o que ficou pago.
  * No modo temporário a comissão continua a combinada (não os 100% gravados) e o resto é repassado.
+ * `store`: venda da conveniência, que tem a comissão dela (hoje nenhuma).
  */
 export function paymentShares(
-  p: { status?: string; method: string; amountCents: number; refundedCents: number; platformFeePercent: number | null; customerFeeCents: number },
+  p: { status?: string; method: string; amountCents: number; refundedCents: number; platformFeePercent: number | null; customerFeeCents: number; store?: boolean },
   rates: ShareRates,
 ): PaymentShares {
   const netCents = p.amountCents - p.refundedCents;
   const onPlatformAccount = p.platformFeePercent === ON_PLATFORM_ACCOUNT_PERCENT;
-  const commissionPercent = onPlatformAccount ? rates.commissionPercent : (p.platformFeePercent ?? 0);
+  const agreedPercent = p.store ? rates.storeCommissionPercent : rates.commissionPercent;
+  // Com divisão no Pagar.me vale o percentual gravado: foi o que o Pagar.me separou de fato
+  const commissionPercent = onPlatformAccount ? agreedPercent : (p.platformFeePercent ?? 0);
   const commissionCents = platformShareCents(netCents, commissionPercent);
   const customerFeeCents = customerFeeKept(p);
   const pixBp = Math.round(rates.pixCostPercent * 100);

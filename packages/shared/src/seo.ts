@@ -74,6 +74,7 @@ const PRIVATE_TITLES: [RegExp, string][] = [
   [/^\/admin\/loja/, 'Painel da conveniência'],
   [/^\/garagem/, 'Minha garagem'],
   [/^\/enderecos/, 'Meus endereços'],
+  [/^\/meus-dados/, 'Meus dados'],
   [/^\/admin\/equipe/, 'Equipe'],
   [/^\/admin\/patio/, 'Pátio'],
   [/^\/admin\/agenda/, 'Agenda e capacidade'],

@@ -138,3 +138,10 @@ export function formatPhone(digits: string | null | undefined): string {
   if (d.length === 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
   return digits;
 }
+
+/** A comissão da plataforma nas vendas da conveniência, numa frase (hoje nenhuma) */
+export function storeSplitText(storePercent: number): string {
+  return storePercent > 0
+    ? `Na conveniência, ${100 - storePercent}% para a estética automotiva e ${storePercent}% de comissão da plataforma.`
+    : 'Na conveniência não tem comissão da plataforma.';
+}

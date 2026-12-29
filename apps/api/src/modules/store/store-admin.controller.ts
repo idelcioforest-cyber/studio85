@@ -158,8 +158,12 @@ export class StoreAdminController {
   }
 
   @Put('products/:id')
-  updateProduct(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodValidationPipe(StoreProductSchema)) body: StoreProductInput) {
-    return this.catalog.updateProduct(id, body);
+  updateProduct(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(StoreProductSchema)) body: StoreProductInput,
+  ) {
+    return this.catalog.updateProduct(id, body, user.id);
   }
 
   @Roles(...OPERATION)

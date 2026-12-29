@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { barcodeKey } from '@autowash/shared';
+import { STORE_LOW_STOCK_UNITS, barcodeKey } from '@autowash/shared';
 import { Plus, Search, Pencil, Snowflake, Camera, Trash2, FolderCog, ArrowUp, ArrowDown, ZoomIn, Store, EyeOff } from 'lucide-react';
 import { api, uploadFile } from '../../lib/api';
 import { formatPrice, parsePriceInput as toCents } from '../../lib/format';
@@ -26,7 +26,6 @@ interface AdminProduct {
   marginPercent: number | null;
   barcode: string | null;
   stockQty: number;
-  minStock: number;
   trackStock: boolean;
   maxPerOrder: number | null;
   isCold: boolean;
@@ -108,7 +107,7 @@ export default function AdminStoreProductsPage() {
         !isActive
           ? `${name} saiu da loja. Para voltar, toque em “Colocar na loja”.`
           : product.trackStock && product.stockQty <= 0
-            ? `${name} está na loja, mas com estoque zero: o cliente vê esgotado até você lançar a quantidade em Estoque.`
+            ? `${name} está na loja, mas com estoque zero: o cliente vê esgotado até você pôr a quantidade no campo Estoque do produto.`
             : `${name} está na loja.`,
       );
       queryClient.invalidateQueries({ queryKey: ['admin', 'store'] });
@@ -251,7 +250,7 @@ export default function AdminStoreProductsPage() {
               <div className="mt-1 flex flex-wrap gap-1">
                 {!p.isActive && <span className="rounded-full border border-line-strong px-2 py-0.5 text-[11px] font-bold text-ink-muted">Fora da loja</span>}
                 <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${!p.trackStock ? 'bg-subtle text-ink-muted' : p.stockQty <= 0 ? 'bg-danger/10 text-danger' : p.lowStock ? 'bg-warning/15 text-warning' : 'bg-success/10 text-success'}`}>
-                  {!p.trackStock ? 'Sem controle' : p.stockQty <= 0 ? 'Esgotado' : `${p.stockQty} em estoque`}
+                  {!p.trackStock ? 'Sem controle' : p.stockQty <= 0 ? 'Esgotado' : `${p.stockQty} em estoque${p.lowStock ? ' · repor' : ''}`}
                 </span>
                 {p.isAgeRestricted && <span className="rounded-full bg-zinc-950 px-2 py-0.5 text-[11px] font-bold text-white">+18</span>}
                 {p.isCold && (
@@ -349,10 +348,10 @@ function ProductForm({
     promo: '',
     cost: '',
     barcode: '',
-    minStock: '0',
     maxPerOrder: '',
-    initialStock: '',
-    trackStock: true,
+    // Um campo só: vazio vende sem contar; com número, o sistema conta e avisa para repor
+    stock: '',
+    stockStart: '',
     isCold: false,
     isAgeRestricted: false,
     isFeatured: false,
@@ -391,10 +390,9 @@ function ProductForm({
             promo: toMoney(editing.promoPriceCents),
             cost: toMoney(editing.costCents),
             barcode: initialBarcode || (editing.barcode ?? ''),
-            minStock: String(editing.minStock),
             maxPerOrder: editing.maxPerOrder ? String(editing.maxPerOrder) : '',
-            initialStock: '',
-            trackStock: editing.trackStock,
+            stock: editing.trackStock ? String(Math.max(0, editing.stockQty)) : '',
+            stockStart: editing.trackStock ? String(Math.max(0, editing.stockQty)) : '',
             isCold: editing.isCold,
             isAgeRestricted: editing.isAgeRestricted,
             isFeatured: editing.isFeatured,
@@ -418,6 +416,9 @@ function ProductForm({
       // Valor que não dá para ler não pode virar "sem preço" calado
       const unreadable = ([['Preço', f.price], ['Preço da oferta', f.promo], ['Custo', f.cost]] as const).find(([, v]) => v.trim() && toCents(v) == null);
       if (unreadable) throw new Error(`${unreadable[0]} inválido: escreva como 7,90.`);
+      const stock = f.stock.trim();
+      const counted = stock === '' ? null : Number(stock);
+      if (counted != null && (!Number.isInteger(counted) || counted < 0)) throw new Error('Estoque inválido: escreva quantas unidades tem, como 12.');
       const body = {
         categoryId: f.categoryId,
         name: f.name,
@@ -427,15 +428,15 @@ function ProductForm({
         promoPriceCents: toCents(f.promo),
         costCents: toCents(f.cost),
         barcode: f.barcode || null,
-        minStock: Number(f.minStock) || 0,
         maxPerOrder: f.maxPerOrder ? Number(f.maxPerOrder) : null,
-        trackStock: f.trackStock,
+        trackStock: counted != null,
         isCold: f.isCold,
         isAgeRestricted: f.isAgeRestricted,
         isFeatured: f.isFeatured,
         isActive: f.isActive,
         tint: f.tint,
-        ...(editing ? {} : { initialStock: Number(f.initialStock) || 0 }),
+        // Novo: vira a entrada inicial. Edição: só manda o número se o dono mudou (vira uma contagem no histórico)
+        ...(editing ? (counted != null && stock !== f.stockStart ? { stockCount: counted } : {}) : { initialStock: counted ?? 0 }),
       };
       return editing
         ? api<{ product: AdminProduct }>(`/admin/store/products/${editing.id}`, { method: 'PUT', body })
@@ -622,20 +623,23 @@ function ProductForm({
             {promo < price ? `Na loja aparece "de ${formatPrice(price)} por ${formatPrice(promo)}". Só use se o preço normal foi praticado de verdade (Código de Defesa do Consumidor).` : 'O preço da oferta precisa ser menor que o preço normal.'}
           </p>
         )}
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {!editing && (
-            <div>
-              <label htmlFor="pf-initial" className="label">
-                Estoque agora
-              </label>
-              <input id="pf-initial" type="number" min={0} value={f.initialStock} onChange={set('initialStock')} className="field" disabled={!f.trackStock} />
-            </div>
-          )}
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <div>
-            <label htmlFor="pf-min" className="label">
-              Estoque mínimo
+            <label htmlFor="pf-stock" className="label">
+              Estoque
             </label>
-            <input id="pf-min" type="number" min={0} value={f.minStock} onChange={set('minStock')} className="field" disabled={!f.trackStock} />
+            <input
+              id="pf-stock"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              step={1}
+              value={f.stock}
+              onChange={set('stock')}
+              className="field"
+              placeholder="sem contar"
+              aria-describedby="pf-stock-hint"
+            />
           </div>
           <div>
             <label htmlFor="pf-max" className="label">
@@ -650,7 +654,10 @@ function ProductForm({
             <input id="pf-tint" type="color" value={f.tint} onChange={set('tint')} className="h-10 w-full cursor-pointer rounded-xl border border-line-strong bg-surface p-1" />
           </div>
         </div>
-        {editing && <p className="text-xs text-ink-muted">Para mudar a quantidade em estoque, lance uma entrada, perda ou contagem em Estoque (fica no histórico).</p>}
+        <p id="pf-stock-hint" className="text-xs text-ink-muted">
+          Estoque é quantas unidades tem agora. Vazio, o produto vende sem contar. Com {STORE_LOW_STOCK_UNITS} ou menos, o painel avisa para repor
+          {editing ? '. Se você mudar o número, a mudança fica no histórico do Estoque.' : '.'}
+        </p>
         <div>
           <label htmlFor="pf-desc" className="label">
             Descrição <span className="font-normal text-ink-muted">(opcional)</span>
@@ -663,7 +670,6 @@ function ProductForm({
           <Toggle checked={f.isAgeRestricted} onChange={check('isAgeRestricted')} label="Bebida alcoólica (+18)" hint="Pede maioridade e documento na entrega" />
           <Toggle checked={f.isCold} onChange={check('isCold')} label="Selo “Gelada”" hint="Vai para a geladeira" />
           <Toggle checked={f.isFeatured} onChange={check('isFeatured')} label="Destaque" hint="Aparece nos mais pedidos da página inicial" />
-          <Toggle checked={f.trackStock} onChange={check('trackStock')} label="Controlar estoque" hint="Esgota sozinho ao chegar a zero" />
         </fieldset>
         {(save.error || remove.error) && (
           <p className="rounded-xl border border-danger/30 bg-danger/10 p-3 text-sm text-danger" role="alert">

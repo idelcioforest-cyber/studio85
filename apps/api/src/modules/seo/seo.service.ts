@@ -75,6 +75,7 @@ export class SeoService {
       'Disallow: /meus-agendamentos',
       'Disallow: /garagem',
       'Disallow: /enderecos',
+      'Disallow: /meus-dados',
       'Disallow: /api/',
       '',
       `Sitemap: ${this.origin}/sitemap.xml`,

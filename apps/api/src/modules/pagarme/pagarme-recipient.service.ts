@@ -93,6 +93,8 @@ export class PagarmeRecipientService {
         !pagarmeConfig.platformRecipientId && 'PAGARME_PLATFORM_RECIPIENT_ID',
       ].filter(Boolean) as string[],
       platformFeePercent: this.feePercentFor(recipient),
+      // Vendas da conveniência: comissão própria (hoje nenhuma)
+      storeFeePercent: pagarmeConfig.storeFeePercent,
       recipient: recipient ? this.toDto(recipient) : null,
     };
   }

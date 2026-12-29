@@ -16,13 +16,19 @@ function sessionId(): string | null {
   }
 }
 
+// Etapas já mandadas nesta aba hoje: o servidor já conta uma vez por dia, então nem manda de novo
+const sent = new Set<string>();
+
 /**
- * Medição anônima de uso: visita e etapas do agendamento. Nunca atrapalha a tela (erros são ignorados);
- * cada etapa conta uma vez por aba por dia no servidor.
+ * Medição anônima de uso: visita, o que a pessoa olhou (conveniência ou estética automotiva) e as etapas até o
+ * pedido ou o agendamento. Nunca atrapalha a tela (erros são ignorados); cada etapa conta uma vez por aba por dia.
  */
 export function track(type: SiteEventType) {
   const id = sessionId();
   if (!id) return;
+  const key = `${type}:${new Date().toDateString()}`;
+  if (sent.has(key)) return;
+  sent.add(key);
   fetch('/api/v1/analytics/events', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

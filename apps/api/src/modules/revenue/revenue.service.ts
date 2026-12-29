@@ -119,7 +119,7 @@ export class RevenueService {
         onlineCents += net(p);
         // A comissão incide sobre o que ficou pago (valor cobrado menos o estornado). No modo temporário o pagamento
         // cai inteiro na conta da plataforma, mas só os 5% são comissão: o resto é da estética automotiva (a repassar).
-        commissionCents += paymentShares(p, { commissionPercent: pagarmeConfig.platformFeePercent, pixCostPercent: pagarmeConfig.pixCostPercent }).commissionCents;
+        commissionCents += paymentShares(p, pagarmeConfig.shareRates).commissionCents;
       } else {
         storeCents += net(p);
         discountCents += Math.max(0, p.order.discountCents);

@@ -28,6 +28,7 @@ import {
   BarChart3,
   Receipt,
   Users,
+  UserRound,
   type LucideIcon,
 } from 'lucide-react';
 import { track } from './lib/analytics';
@@ -41,6 +42,7 @@ import CatalogPage from './pages/CatalogPage';
 import AgendaPage from './pages/AgendaPage';
 import VehiclesPage from './pages/VehiclesPage';
 import AddressesPage from './pages/AddressesPage';
+import MyDataPage from './pages/MyDataPage';
 import AdminPatioPage from './pages/AdminPatioPage';
 import AdminAgendaPage from './pages/AdminAgendaPage';
 import AdminServicesPage from './pages/AdminServicesPage';
@@ -117,7 +119,8 @@ function Shell() {
   const { pathname } = useLocation();
   const { user, isLoggedIn, isAdmin, isEmployee, isStaff, isSuperAdmin, logout, openAuthModal } = useAuth();
   // Painel em dois módulos separados: estética automotiva e conveniência
-  const storeModule = isStaff && pathname.startsWith('/admin/loja');
+  // A Plataforma mostra primeiro a conveniência: fica no módulo dela
+  const storeModule = isStaff && (pathname.startsWith('/admin/loja') || pathname.startsWith('/plataforma'));
   // Funcionário não vê o painel de vendas: a conveniência abre direto nos pedidos
   const storeHome = isAdmin ? '/admin/loja' : '/admin/loja/pedidos';
   // A conveniência vem primeiro: depois do login a equipe cai nela e o cliente cai na loja
@@ -126,7 +129,8 @@ function Shell() {
     queryKey: ['admin', 'store', 'board'],
     queryFn: () => api<{ orders: { status: string }[] }>('/admin/store/orders'),
     enabled: isStaff,
-    refetchInterval: storeModule ? false : 15_000,
+    // Nas telas da conveniência os próprios pedidos já se atualizam; nas outras (Plataforma também) o aviso confere sozinho
+    refetchInterval: pathname.startsWith('/admin/loja') ? false : 15_000,
   });
   const newStoreOrders = storeBoard?.orders.filter((o) => o.status === 'PLACED').length ?? 0;
   // Menu de cima só a partir de 1280 px para o painel e para quem está logado (mais itens)
@@ -138,6 +142,14 @@ function Shell() {
     const timer = setTimeout(() => track('visit'), 1500);
     return () => clearTimeout(timer);
   }, [isStaff]);
+  // E o que olhou: a conveniência ou a estética automotiva (para ver o que mais chama atenção)
+  useEffect(() => {
+    if (isStaff) return;
+    const area = pathname.startsWith('/loja') ? 'store_view' : /^\/(servicos|agenda|meus-agendamentos)/.test(pathname) ? 'wash_view' : null;
+    if (!area) return;
+    const timer = setTimeout(() => track(area), 1500);
+    return () => clearTimeout(timer);
+  }, [pathname, isStaff]);
   // Assinaturas só aparecem no painel quando o dono libera (o site público nunca fica sabendo)
   const { data: adminSettings } = useQuery({
     queryKey: ['admin', 'settings'],
@@ -209,6 +221,11 @@ function Shell() {
     ];
   }
 
+  // Barra de baixo com muitos itens (dono na conveniência): rola para o lado em vez de espremer os nomes
+  const bottomScroll = navLinks.length > 7;
+  // Cliente logado: topo com "Meus dados" e "Sair"
+  const clientTop = isLoggedIn && !isStaff;
+
   // Áreas do cliente: sem login não mostram nenhum dado, só o convite para entrar
   const clientOnly = (page: JSX.Element) => {
     if (isStaff) return <Navigate to={staffHome} replace />;
@@ -232,47 +249,56 @@ function Shell() {
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
           <Link to={storeModule ? storeHome : isStaff ? '/admin/patio' : isLoggedIn ? '/loja' : '/'} className="flex flex-shrink-0 items-center gap-2.5">
             <img src="/logo-480.png" alt="" className="h-9 w-9 object-contain" />
-            <div className="hidden leading-tight min-[380px]:block">
+            {/* Tela estreita: o nome some da vista, mas o link continua com nome para o leitor de tela.
+                Cliente logado tem "Meus dados" e "Sair" no topo: o nome só aparece a partir de 640 px. */}
+            <span className={`sr-only ${clientTop ? 'sm:hidden' : 'min-[380px]:hidden'}`}>Studio 85</span>
+            <div className={`hidden leading-tight ${clientTop ? 'sm:block' : 'min-[380px]:block'}`}>
               <span className="block text-base font-extrabold tracking-tight text-ink">Studio 85</span>
-              <span className="block text-[11px] font-medium text-ink-muted">
+              {/* No computador o cliente logado tem o menu inteiro no topo: a linha de baixo sai para tudo caber */}
+              <span className={`block text-[11px] font-medium text-ink-muted ${clientTop ? 'xl:hidden' : ''}`}>
                 {storeModule ? 'Conveniência' : isAdmin ? 'Painel de gestão' : isEmployee ? 'Painel da equipe' : 'Conveniência e estética'}
               </span>
             </div>
           </Link>
 
-          {/* O painel e a área logada têm mais itens: o menu de cima só a partir de 1280 px (antes disso, a barra de baixo) */}
-          <nav aria-label="Principal" className={`hidden items-center gap-1 ${wideNav ? 'xl:flex' : 'lg:flex'}`}>
-            {navLinks.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end
-                className={({ isActive }) =>
-                  `inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold transition ${
-                    isActive ? 'bg-subtle text-ink' : 'text-ink-muted hover:bg-subtle hover:text-ink'
-                  }`
-                }
-              >
-                <item.icon className="h-4 w-4" aria-hidden="true" />
-                {item.label}
-              </NavLink>
-            ))}
+          {/* O painel e a área logada têm mais itens: o menu de cima só a partir de 1280 px (antes disso, a barra de baixo).
+              Se faltar espaço, o menu rola para o lado dentro do próprio espaço: nunca empurra o Sair para fora da tela. */}
+          <nav
+            aria-label="Principal"
+            className={`no-scrollbar hidden min-w-0 flex-1 overflow-x-auto ${wideNav ? 'xl:flex' : 'lg:flex'}`}
+          >
+            <div className={`mx-auto flex w-max items-center ${wideNav ? 'gap-0.5' : 'gap-1'}`}>
+              {navLinks.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end
+                  className={({ isActive }) =>
+                    `inline-flex items-center whitespace-nowrap rounded-lg py-2 text-sm font-semibold transition ${
+                      wideNav ? 'gap-1.5 px-2' : 'gap-2 px-3'
+                    } ${isActive ? 'bg-subtle text-ink' : 'text-ink-muted hover:bg-subtle hover:text-ink'}`
+                  }
+                >
+                  <item.icon className="h-4 w-4" aria-hidden="true" />
+                  {item.label}
+                </NavLink>
+              ))}
+            </div>
           </nav>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-shrink-0 items-center gap-1.5">
             {isAdmin && (
               <NavLink
                 to="/admin/equipe"
                 aria-label="Equipe"
                 className={({ isActive }) =>
-                  `inline-flex items-center gap-2 rounded-lg p-2 text-sm font-semibold transition 2xl:px-3 ${
+                  `inline-flex items-center rounded-lg p-2 transition ${
                     isActive ? 'bg-subtle text-ink' : 'text-ink-muted hover:bg-subtle hover:text-ink'
                   }`
                 }
                 title="Equipe"
               >
-                <Users className="h-5 w-5 2xl:h-4 2xl:w-4" aria-hidden="true" />
-                <span className="hidden 2xl:inline">Equipe</span>
+                <Users className="h-5 w-5" aria-hidden="true" />
               </NavLink>
             )}
             {isSuperAdmin && (
@@ -280,14 +306,13 @@ function Shell() {
                 to="/plataforma"
                 aria-label="Plataforma"
                 className={({ isActive }) =>
-                  `inline-flex items-center gap-2 rounded-lg p-2 text-sm font-semibold transition 2xl:px-3 ${
+                  `inline-flex items-center rounded-lg p-2 transition ${
                     isActive ? 'bg-subtle text-ink' : 'text-ink-muted hover:bg-subtle hover:text-ink'
                   }`
                 }
                 title="Plataforma"
               >
-                <Gauge className="h-5 w-5 2xl:h-4 2xl:w-4" aria-hidden="true" />
-                <span className="hidden 2xl:inline">Plataforma</span>
+                <Gauge className="h-5 w-5" aria-hidden="true" />
               </NavLink>
             )}
             <button
@@ -301,18 +326,30 @@ function Shell() {
 
             {isLoggedIn && user ? (
               <div className="flex items-center gap-1.5 border-l border-line pl-2">
-                <span className="hidden max-w-[140px] truncate text-sm font-semibold text-ink sm:block">
-                  {user.name.split(' ')[0]}
-                </span>
+                {/* Equipe: o nome fica na faixa do módulo. Cliente: a conta fica em "Meus dados". Assim o topo cabe em qualquer tela. */}
+                {/* Cliente: "Meus dados" sempre à vista no topo, também no celular, para conferir e corrigir a conta */}
+                {!isStaff && (
+                  <NavLink
+                    to="/meus-dados"
+                    className={({ isActive }) =>
+                      `inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1.5 text-[13px] font-semibold transition sm:px-3 sm:text-sm ${
+                        isActive ? 'border-ink bg-subtle text-ink' : 'border-line-strong text-ink hover:bg-subtle'
+                      }`
+                    }
+                  >
+                    <UserRound className="h-4 w-4" aria-hidden="true" />
+                    Meus dados
+                  </NavLink>
+                )}
+                {/* Sair sempre à vista no topo, em qualquer tela (em tela muito estreita fica só o ícone) */}
                 <button
                   type="button"
                   onClick={logout}
-                  className={`hidden items-center gap-1.5 rounded-lg px-2.5 py-2 text-sm font-semibold text-ink-muted transition hover:bg-subtle hover:text-ink ${
-                    wideNav ? 'xl:inline-flex' : 'lg:inline-flex'
-                  }`}
+                  title="Sair da conta"
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg p-2 text-sm font-semibold text-ink-muted transition hover:bg-subtle hover:text-ink min-[380px]:px-2.5"
                 >
                   <LogOut className="h-4 w-4" aria-hidden="true" />
-                  Sair
+                  <span className="max-[379px]:sr-only">Sair</span>
                 </button>
               </div>
             ) : (
@@ -328,7 +365,7 @@ function Shell() {
           <div className="border-t border-line">
             <div className="mx-auto flex h-12 max-w-6xl items-center gap-3 px-4 sm:px-6">
               <ModuleSwitch store={storeModule} newOrders={newStoreOrders} storeHome={storeHome} />
-              <span className="hidden text-xs font-medium text-ink-muted sm:inline">
+              <span className="hidden min-w-0 text-xs font-medium leading-4 text-ink-muted sm:line-clamp-2">
                 {isEmployee
                   ? storeModule
                     ? 'Caixa, pedidos, vitrine e estoque da conveniência'
@@ -337,6 +374,15 @@ function Shell() {
                     ? 'Caixa, pedidos, produtos, entregas e vendas da conveniência'
                     : 'Agenda, pátio e caixa da estética automotiva'}
               </span>
+              {user && (
+                <span
+                  className="ml-auto hidden max-w-[180px] flex-shrink-0 items-center gap-1.5 text-sm font-semibold text-ink md:inline-flex"
+                  title={user.name}
+                >
+                  <UserRound className="h-4 w-4 flex-shrink-0 text-ink-muted" aria-hidden="true" />
+                  <span className="truncate">{user.name.split(' ')[0]}</span>
+                </span>
+              )}
             </div>
           </div>
         )}
@@ -379,6 +425,7 @@ function Shell() {
           <Route path="/meus-agendamentos" element={clientOnly(<ClientAppointmentsPage />)} />
           <Route path="/garagem" element={clientOnly(<VehiclesPage />)} />
           <Route path="/enderecos" element={clientOnly(<AddressesPage />)} />
+          <Route path="/meus-dados" element={clientOnly(<MyDataPage />)} />
 
           <Route path="/termos" element={<LegalPage slug="terms_of_use" />} />
           <Route path="/privacidade" element={<LegalPage slug="privacy_policy" />} />
@@ -393,9 +440,10 @@ function Shell() {
         aria-label="Navegação inferior"
         // Muitos itens (dono na conveniência): o menu rola para o lado em vez de espremer os nomes
         className={`fixed bottom-0 left-0 right-0 z-40 flex items-stretch border-t border-line bg-surface/95 px-1 pb-[env(safe-area-inset-bottom)] backdrop-blur ${
-          navLinks.length > 7 ? 'no-scrollbar overflow-x-auto [&>*]:min-w-[4rem]' : 'justify-around'
+          bottomScroll ? 'no-scrollbar overflow-x-auto' : 'justify-around'
         } ${wideNav ? 'xl:hidden' : 'lg:hidden'}`}
       >
+        {/* Nome comprido encolhe com reticências: nada passa da borda da tela. O Sair fica no topo. */}
         {navLinks.map((item) => (
           <NavLink
             key={item.to}
@@ -403,31 +451,22 @@ function Shell() {
             end
             className={({ isActive }) =>
               `flex flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-semibold transition ${
-                isActive ? 'text-accent-text' : 'text-ink-muted hover:text-ink'
-              }`
+                bottomScroll ? 'min-w-[4rem]' : 'min-w-0'
+              } ${isActive ? 'text-accent-text' : 'text-ink-muted hover:text-ink'}`
             }
           >
-            <item.icon className="h-5 w-5" aria-hidden="true" />
-            <span>{item.shortLabel}</span>
+            <item.icon className="h-5 w-5 flex-shrink-0" aria-hidden="true" />
+            <span className="max-w-full truncate px-0.5">{item.shortLabel}</span>
           </NavLink>
         ))}
-        {isLoggedIn ? (
-          <button
-            type="button"
-            onClick={logout}
-            className="flex flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-semibold text-ink-muted"
-          >
-            <LogOut className="h-5 w-5" aria-hidden="true" />
-            <span>Sair</span>
-          </button>
-        ) : (
+        {!isLoggedIn && (
           <button
             type="button"
             onClick={() => openAuthModal('login')}
-            className="flex flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-semibold text-ink-muted"
+            className="flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-semibold text-ink-muted"
           >
-            <LogIn className="h-5 w-5" aria-hidden="true" />
-            <span>Entrar</span>
+            <LogIn className="h-5 w-5 flex-shrink-0" aria-hidden="true" />
+            <span className="max-w-full truncate px-0.5">Entrar</span>
           </button>
         )}
       </nav>
@@ -496,7 +535,8 @@ function ModuleSwitch({ store, newOrders, storeHome }: { store: boolean; newOrde
         }`}
       >
         <Car className="h-4 w-4" aria-hidden="true" />
-        Estética automotiva
+        <span className="min-[400px]:hidden">Estética</span>
+        <span className="hidden min-[400px]:inline">Estética automotiva</span>
       </Link>
     </nav>
   );

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowDownRight, ArrowUpRight, Minus, Bike, ClipboardList, PackageOpen, Star, AlertTriangle, Users } from 'lucide-react';
-import { StoreOpenState, StoreSaleChannel, StoreSalePayment, storeChannelLabels, storePaymentLabels } from '@autowash/shared';
+import { STORE_LOW_STOCK_UNITS, StoreOpenState, StoreSaleChannel, StoreSalePayment, storeChannelLabels, storePaymentLabels } from '@autowash/shared';
 import { api } from '../../lib/api';
 import { formatPrice } from '../../lib/format';
 import { ChartCard, ColumnChart, RankedBars } from '../../components/charts';
@@ -43,7 +43,7 @@ interface Dashboard {
   customers: { total: number; returning: number; new: number; top: { name: string; count: number; revenue: number }[] };
   coupons: { label: string; count: number; revenue: number; discountCents: number }[];
   cancellations: { label: string; count: number }[];
-  lowStock: { id: string; name: string; unitLabel: string | null; stockQty: number; minStock: number }[];
+  lowStock: { id: string; name: string; unitLabel: string | null; stockQty: number }[];
   stock: { valueCents: number; units: number; low: number; out: number; missingCost: number };
   live: Record<'PLACED' | 'ACCEPTED' | 'READY' | 'OUT_FOR_DELIVERY', number>;
 }
@@ -246,7 +246,7 @@ export default function AdminStoreDashboardPage() {
             </ChartCard>
             <ChartCard title="Estoque" subtitle={`${data.stock.units} unidades · ${formatPrice(data.stock.valueCents)} parados em estoque (pelo custo)`}>
               {data.lowStock.length === 0 ? (
-                <p className="text-sm text-success">Nenhum produto abaixo do mínimo.</p>
+                <p className="text-sm text-success">Nenhum produto com {STORE_LOW_STOCK_UNITS} unidades ou menos.</p>
               ) : (
                 <ul className="space-y-1.5 text-sm">
                   {data.lowStock.map((p) => (
@@ -257,7 +257,7 @@ export default function AdminStoreDashboardPage() {
                         {p.unitLabel && <span className="text-ink-muted"> · {p.unitLabel}</span>}
                       </span>
                       <span className={`font-bold tabular-nums ${p.stockQty <= 0 ? 'text-danger' : 'text-warning'}`}>
-                        {p.stockQty <= 0 ? 'Esgotado' : `${p.stockQty} (mín. ${p.minStock})`}
+                        {p.stockQty <= 0 ? 'Esgotado' : `Só ${p.stockQty} · repor`}
                       </span>
                     </li>
                   ))}
