@@ -92,4 +92,21 @@ describe('Super admin: acesso e indicadores', () => {
     // Abriu o agendamento e não confirmou: a segunda aba
     expect(after.abandoned - before.abandoned).toBe(1);
   });
+
+  it('4. Comissão: no modo temporário o Pix cai inteiro na conta da plataforma, mas só os 5% contam como comissão', async () => {
+    const before = (await platform.overview(1)).online;
+    const order = await prisma.order.create({ data: { subtotalCents: 300, totalCents: 300, status: 'PAID' } });
+    try {
+      await prisma.payment.create({
+        data: { orderId: order.id, provider: 'PAGARME', method: 'PIX', amountCents: 300, status: 'PAID', paidAt: new Date(), platformFeePercent: 100, platformFeeCents: 300, recipientCents: 0 },
+      });
+      const after = (await platform.overview(1)).online;
+      expect(after.count - before.count).toBe(1);
+      expect(after.netCents - before.netCents).toBe(300);
+      expect(after.platformFeeCents - before.platformFeeCents).toBe(15);
+    } finally {
+      await prisma.payment.deleteMany({ where: { orderId: order.id } });
+      await prisma.order.delete({ where: { id: order.id } });
+    }
+  });
 });

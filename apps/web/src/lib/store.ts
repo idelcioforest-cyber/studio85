@@ -315,6 +315,34 @@ export function confirmAgeHere() {
 
 export const minutesRange = (min: number, max: number) => `${min}–${max} min`;
 
+/** Horário da loja em palavras: 00:00 vira "meia-noite" (a conveniência fecha à meia-noite) */
+export const hourLabel = (time: string) => (time === '00:00' || time === '24:00' ? 'meia-noite' : time);
+
+const WEEKDAY_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+
+/**
+ * Horário da semana numa linha, juntando dias seguidos iguais (semana começando na segunda):
+ * "Seg a Sáb 09:00 à meia-noite · Dom 10:00 à meia-noite"
+ */
+export function storeHoursSummary(hours: StoreDayHours[]): string {
+  const order = [1, 2, 3, 4, 5, 6, 0];
+  const text = (h: StoreDayHours | undefined) =>
+    h?.isOpen ? `${h.open} ${hourLabel(h.close) === 'meia-noite' ? 'à meia-noite' : `às ${h.close}`}` : 'fechado';
+  const rows: { first: number; last: number; text: string }[] = [];
+  for (const dow of order) {
+    const t = text(hours.find((h) => h.dayOfWeek === dow));
+    const prev = rows[rows.length - 1];
+    if (prev && prev.text === t) prev.last = dow;
+    else rows.push({ first: dow, last: dow, text: t });
+  }
+  return rows
+    .map((r) => `${r.first === r.last ? WEEKDAY_SHORT[r.first] : `${WEEKDAY_SHORT[r.first]} a ${WEEKDAY_SHORT[r.last]}`} ${r.text}`)
+    .join(' · ');
+}
+
+/** Todos os dias abertos fecham à meia-noite? (vira o selo "aberta até a meia-noite") */
+export const closesAtMidnight = (hours: StoreDayHours[]) => hours.some((h) => h.isOpen) && hours.filter((h) => h.isOpen).every((h) => hourLabel(h.close) === 'meia-noite');
+
 export function clockTime(iso: string | Date): string {
   return new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Sao_Paulo' }).format(new Date(iso));
 }

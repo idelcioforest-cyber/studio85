@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Search, MapPin, Bike, Store as StoreIcon, Tag, Flame, Clock, X, CheckCircle2, AlertTriangle, ClipboardList, ShoppingBag, CalendarDays } from 'lucide-react';
+import { Link, useLocation } from 'react-router-dom';
+import { Search, MapPin, Bike, Store as StoreIcon, Tag, Flame, Clock, X, CheckCircle2, AlertTriangle, ClipboardList, ShoppingBag, CalendarDays, Car } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { formatKm } from '@autowash/shared';
 import { api } from '../lib/api';
 import { formatPrice } from '../lib/format';
 import { useAuth } from '../context/AuthContext';
-import { StoreProduct, categoryIcon, minutesRange, useCart, useStoreCatalog, useStoreInfo } from '../lib/store';
+import { StoreProduct, categoryIcon, minutesRange, storeHoursSummary, useCart, useStoreCatalog, useStoreInfo } from '../lib/store';
 import { CartBar, ProductCard, StoreStatusPill, useAddToCart } from '../components/store/StoreUI';
 
 interface CepCheck {
@@ -32,6 +32,7 @@ const normalize = (text: string) =>
  */
 export default function StorePage() {
   const { isLoggedIn } = useAuth();
+  const { hash } = useLocation();
   const { data: info } = useStoreInfo();
   const { data: catalog, isLoading, isError } = useStoreCatalog();
   const cart = useCart();
@@ -75,6 +76,13 @@ export default function StorePage() {
     setTerm('');
     requestAnimationFrame(() => document.getElementById(`cat-${slug}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   };
+
+  // Veio de uma categoria da página inicial (/loja#cat-cervejas): rola até ela quando os produtos chegam
+  useEffect(() => {
+    if (!catalog || !hash.startsWith('#cat-')) return;
+    const slug = decodeURIComponent(hash.slice(5));
+    if (catalog.categories.some((c) => c.slug === slug)) requestAnimationFrame(() => document.getElementById(`cat-${slug}`)?.scrollIntoView({ block: 'start' }));
+  }, [catalog, hash]);
 
   // Nenhum produto na vitrine ainda: a loja aparece como "em breve" e abre sozinha no primeiro produto
   if (catalog && products.length === 0) return <StoreComingSoon />;
@@ -339,6 +347,14 @@ function StoreHero({ info }: { info: ReturnType<typeof useStoreInfo>['data'] }) 
               </span>
             )}
           </div>
+          {/* A conveniência vem primeiro; a estética automotiva fica a um toque */}
+          <Link
+            to="/agenda"
+            className="mt-1 inline-flex items-center gap-2 rounded-xl bg-white/10 px-3.5 py-2 text-sm font-bold text-white ring-1 ring-white/25 transition hover:bg-white/20"
+          >
+            <Car className="h-4 w-4 text-amber-400" aria-hidden="true" />
+            Agendar lavagem do carro
+          </Link>
         </div>
 
         <form
@@ -404,18 +420,14 @@ function StoreHero({ info }: { info: ReturnType<typeof useStoreInfo>['data'] }) 
 
 /** Rodapé da loja: avisos de bebida alcoólica, horário e dados exigidos para loja online */
 function StoreFooterNote({ info, photoCredit }: { info: ReturnType<typeof useStoreInfo>['data']; photoCredit: boolean }) {
-  const days = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
   return (
     <section aria-label="Informações da loja" className="card space-y-3 p-5 text-sm text-ink-muted">
       <p className="font-bold text-ink">Venda de bebida alcoólica proibida para menores de 18 anos. Se beber, não dirija.</p>
       <p>Na entrega de bebida alcoólica o entregador confere um documento oficial com foto (Lei estadual 13.969/2012).</p>
       {info && (
-        <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <Clock className="h-4 w-4" aria-hidden="true" />
-          {info.hours
-            .filter((h) => h.isOpen)
-            .map((h) => `${days[h.dayOfWeek]} ${h.open}–${h.close}`)
-            .join(' · ')}
+          {storeHoursSummary(info.hours)}
         </p>
       )}
       <p>

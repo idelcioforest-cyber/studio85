@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Minus, Plus, ShoppingBag, Snowflake, Trash2, ChevronRight } from 'lucide-react';
 import { Modal } from '../Modal';
 import { formatPrice } from '../../lib/format';
-import { StoreInfo, StoreProduct, ageConfirmedHere, cartActions, categoryIcon, confirmAgeHere, minutesRange, useCart, cartCount } from '../../lib/store';
+import { StoreInfo, StoreProduct, ageConfirmedHere, cartActions, categoryIcon, confirmAgeHere, hourLabel, minutesRange, useCart, cartCount } from '../../lib/store';
 
 /** Foto do produto ou, sem foto, um cartão na cor do produto com o ícone da categoria */
 export function ProductVisual({
@@ -169,7 +169,8 @@ export function StoreStatusPill({ info, className = '' }: { info: StoreInfo | un
     return (
       <span className={`inline-flex items-center gap-2 rounded-full bg-success/10 px-3 py-1 text-xs font-bold text-success ${className}`}>
         <span className="live-dot h-2 w-2 rounded-full bg-current" aria-hidden="true" />
-        Aberta agora{info.delivery ? ` · entrega em ${minutesRange(info.delivery.etaMinMinutes, info.delivery.etaMaxMinutes)}` : ''}
+        {state.closesAt ? `Aberta até ${hourLabel(state.closesAt)}` : 'Aberta agora'}
+        {info.delivery ? ` · entrega em ${minutesRange(info.delivery.etaMinMinutes, info.delivery.etaMaxMinutes)}` : ''}
       </span>
     );
   }

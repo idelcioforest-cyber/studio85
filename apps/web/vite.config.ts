@@ -23,7 +23,7 @@ export default defineConfig({
         id: '/',
         name: 'Studio 85',
         short_name: 'Studio 85',
-        description: 'Agendamento de lavagem e estética automotiva — Studio 85, Porto Alegre',
+        description: 'Conveniência com tele-entrega e estética automotiva — Studio 85, Porto Alegre',
         lang: 'pt-BR',
         start_url: '/',
         scope: '/',

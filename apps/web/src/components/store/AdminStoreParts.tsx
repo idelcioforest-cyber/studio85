@@ -4,7 +4,7 @@ import { Pause, Play, Power } from 'lucide-react';
 import { StoreFulfillment, StoreOpenState, StoreOrderStatus, StorePaymentMethod, storePaymentLabels } from '@autowash/shared';
 import { api } from '../../lib/api';
 import { formatPrice } from '../../lib/format';
-import { StoreAddress, clockTime } from '../../lib/store';
+import { StoreAddress, clockTime, hourLabel } from '../../lib/store';
 
 export interface AdminStoreOrder {
   id: string;
@@ -143,7 +143,7 @@ export function StoreStateControls({ state, compact = false }: { state: StoreOpe
   if (!state) return null;
   const label =
     state.reason === 'OPEN'
-      ? `Aberta${state.closesAt ? ` até ${state.closesAt}` : ''}`
+      ? `Aberta${state.closesAt ? ` até ${hourLabel(state.closesAt)}` : ''}`
       : state.reason === 'PAUSED'
         ? `Pausada${state.pausedUntil ? ` até ${clockTime(state.pausedUntil)}` : ''}`
         : state.reason === 'CLOSED_OWNER'

@@ -140,7 +140,7 @@ export function InstallBanner() {
           <img src="/apple-touch-icon.png" alt="" className="h-12 w-12 flex-shrink-0 rounded-xl" />
           <div className="min-w-0 flex-1">
             <p className="text-sm font-bold text-ink">Instale o app do Studio 85</p>
-            <p className="text-xs text-ink-muted">Agende e acompanhe seu carro direto da tela inicial.</p>
+            <p className="text-xs text-ink-muted">Peça na conveniência e agende a lavagem direto da tela inicial.</p>
           </div>
           <button type="button" onClick={install} className="btn-primary flex-shrink-0 px-3 py-2">
             <Download className="h-4 w-4" aria-hidden="true" />

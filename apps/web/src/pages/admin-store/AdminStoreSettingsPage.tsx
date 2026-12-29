@@ -139,6 +139,7 @@ export default function AdminStoreSettingsPage() {
                     Fecha
                   </label>
                   <input id={`close-${h.dayOfWeek}`} type="time" value={h.close} onChange={(e) => setDay(h.dayOfWeek, { close: e.target.value })} className="field w-28 font-mono" />
+                  {h.close === '00:00' && <span className="text-xs font-semibold text-ink">meia-noite</span>}
                 </span>
               ) : (
                 <span className="text-sm text-ink-muted">Fechado</span>

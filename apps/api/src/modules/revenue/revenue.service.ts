@@ -2,7 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { addDays, toZonedDateString, zonedTimeToUtc } from '../../common/utils/timezone.util';
-import { customerFeeKept, platformShareCents } from '../pagarme/split-builder';
+import { pagarmeConfig } from '../pagarme/pagarme.config';
+import { customerFeeKept, paymentShares } from '../pagarme/split-builder';
 
 type PaymentRow = Prisma.PaymentGetPayload<{ include: { order: { include: { appointment: { include: { services: true } } } } } }>;
 
@@ -90,6 +91,8 @@ export class RevenueService {
     return this.prisma.payment.findMany({
       where: {
         paidAt: { gte: zonedTimeToUtc(from, '00:00', timeZone), lt: zonedTimeToUtc(addDays(to, 1), '00:00', timeZone) },
+        // Só a estética automotiva: a conveniência tem o painel de vendas próprio
+        order: { storeOrderId: null },
         OR: [
           { provider: 'ON_DELIVERY', status: 'PAID' },
           { provider: 'PAGARME', status: { in: ['PAID', 'PARTIALLY_REFUNDED', 'REFUNDED', 'DISPUTED'] } },
@@ -114,8 +117,9 @@ export class RevenueService {
       refundsCents += serviceGross(p) - net(p);
       if (p.provider === 'PAGARME') {
         onlineCents += net(p);
-        // A comissão incide sobre o que o Pagar.me dividiu (valor cobrado menos o estornado)
-        commissionCents += platformShareCents(p.amountCents - p.refundedCents, p.platformFeePercent ?? 0);
+        // A comissão incide sobre o que ficou pago (valor cobrado menos o estornado). No modo temporário o pagamento
+        // cai inteiro na conta da plataforma, mas só os 5% são comissão: o resto é da estética automotiva (a repassar).
+        commissionCents += paymentShares(p, { commissionPercent: pagarmeConfig.platformFeePercent, pixCostPercent: pagarmeConfig.pixCostPercent }).commissionCents;
       } else {
         storeCents += net(p);
         discountCents += Math.max(0, p.order.discountCents);

@@ -3,6 +3,8 @@ import { Prisma } from '@prisma/client';
 import { SiteEventInput } from '@autowash/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import { addDays, toZonedDateString, zonedTimeToUtc } from '../../common/utils/timezone.util';
+import { pagarmeConfig } from '../pagarme/pagarme.config';
+import { paymentShares } from '../pagarme/split-builder';
 
 // Os dias contam no fuso da loja (o mesmo do registro de acesso no login)
 const TIMEZONE = 'America/Sao_Paulo';
@@ -65,10 +67,9 @@ export class PlatformService {
       this.prisma.service.groupBy({ by: ['isActive'], _count: { _all: true } }),
       this.prisma.serviceCategory.count({ where: { isActive: true } }),
       this.prisma.customerSubscription.count({ where: { status: 'ACTIVE' } }),
-      this.prisma.payment.aggregate({
+      this.prisma.payment.findMany({
         where: { provider: 'PAGARME', status: { in: ['PAID', 'PARTIALLY_REFUNDED', 'REFUNDED'] }, paidAt: period },
-        _count: { _all: true },
-        _sum: { amountCents: true, refundedCents: true, platformFeeCents: true },
+        select: { status: true, method: true, amountCents: true, refundedCents: true, platformFeePercent: true, customerFeeCents: true },
       }),
       this.prisma.whatsAppMessage.count({ where: { status: 'SENT', createdAt: period } }),
       this.prisma.appointmentService.groupBy({
@@ -123,7 +124,11 @@ export class PlatformService {
 
     const servicesActive = services.find((s) => s.isActive)?._count._all ?? 0;
     const servicesInactive = services.find((s) => !s.isActive)?._count._all ?? 0;
-    const onlineNet = (online._sum.amountCents ?? 0) - (online._sum.refundedCents ?? 0);
+    // Comissão de verdade (5%): no modo temporário o pagamento cai inteiro na conta da plataforma, mas só a comissão é dela
+    const rates = { commissionPercent: pagarmeConfig.platformFeePercent, pixCostPercent: pagarmeConfig.pixCostPercent };
+    const onlineShares = online.map((p) => paymentShares(p, rates));
+    const onlineNet = onlineShares.reduce((sum, s) => sum + s.netCents, 0);
+    const onlineCommission = onlineShares.reduce((sum, s) => sum + s.commissionCents, 0);
 
     return {
       period: { from, to: today, days },
@@ -147,7 +152,7 @@ export class PlatformService {
       bookings,
       catalog: { servicesActive, servicesInactive, categories },
       subscriptionsActive,
-      online: { count: online._count._all, netCents: onlineNet, platformFeeCents: online._sum.platformFeeCents ?? 0 },
+      online: { count: online.length, netCents: onlineNet, platformFeeCents: onlineCommission },
       whatsappSent,
       topServices: topServices.map((s) => ({ name: s.serviceNameSnapshot, count: s._count._all })),
       unfinishedSignups: unfinished.map((u) => ({

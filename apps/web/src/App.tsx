@@ -120,6 +120,8 @@ function Shell() {
   const storeModule = isStaff && pathname.startsWith('/admin/loja');
   // Funcionário não vê o painel de vendas: a conveniência abre direto nos pedidos
   const storeHome = isAdmin ? '/admin/loja' : '/admin/loja/pedidos';
+  // A conveniência vem primeiro: depois do login a equipe cai nela e o cliente cai na loja
+  const staffHome = storeHome;
   const { data: storeBoard } = useQuery({
     queryKey: ['admin', 'store', 'board'],
     queryFn: () => api<{ orders: { status: string }[] }>('/admin/store/orders'),
@@ -190,26 +192,26 @@ function Shell() {
       { to: '/admin/financeiro', label: 'Caixa', shortLabel: 'Caixa', icon: DollarSign },
     ];
   } else if (isLoggedIn) {
+    // Logado, o início é a própria loja; a estética automotiva vem em seguida
     navLinks = [
-      { to: '/', label: 'Início', shortLabel: 'Início', icon: Home },
       { to: '/loja', label: 'Conveniência', shortLabel: 'Loja', icon: ShoppingBag },
-      { to: '/agenda', label: 'Agendar', shortLabel: 'Agendar', icon: CalendarDays },
       { to: '/loja/pedidos', label: 'Meus pedidos', shortLabel: 'Pedidos', icon: Receipt },
+      { to: '/agenda', label: 'Agendar lavagem', shortLabel: 'Lavagem', icon: CalendarDays },
       { to: '/meus-agendamentos', label: 'Agendamentos', shortLabel: 'Agendados', icon: ClipboardList },
       { to: '/garagem', label: 'Garagem', shortLabel: 'Garagem', icon: Car },
     ];
   } else {
     navLinks = [
       { to: '/', label: 'Início', shortLabel: 'Início', icon: Home },
-      { to: '/servicos', label: 'Serviços', shortLabel: 'Serviços', icon: Sparkles },
       { to: '/loja', label: 'Conveniência', shortLabel: 'Loja', icon: ShoppingBag },
-      { to: '/agenda', label: 'Agendar', shortLabel: 'Agendar', icon: CalendarDays },
+      { to: '/servicos', label: 'Estética automotiva', shortLabel: 'Estética', icon: Sparkles },
+      { to: '/agenda', label: 'Agendar lavagem', shortLabel: 'Agendar', icon: CalendarDays },
     ];
   }
 
   // Áreas do cliente: sem login não mostram nenhum dado, só o convite para entrar
   const clientOnly = (page: JSX.Element) => {
-    if (isStaff) return <Navigate to="/admin/patio" replace />;
+    if (isStaff) return <Navigate to={staffHome} replace />;
     return isLoggedIn ? page : <SignInRequired onSignIn={openAuthModal} />;
   };
   // Só dono ou gerente (preços, faturamento, configurações e equipe)
@@ -228,12 +230,12 @@ function Shell() {
 
       <header className="sticky top-0 z-40 border-b border-line bg-surface/95 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
-          <Link to={storeModule ? storeHome : isStaff ? '/admin/patio' : '/'} className="flex flex-shrink-0 items-center gap-2.5">
+          <Link to={storeModule ? storeHome : isStaff ? '/admin/patio' : isLoggedIn ? '/loja' : '/'} className="flex flex-shrink-0 items-center gap-2.5">
             <img src="/logo-480.png" alt="" className="h-9 w-9 object-contain" />
             <div className="hidden leading-tight min-[380px]:block">
               <span className="block text-base font-extrabold tracking-tight text-ink">Studio 85</span>
               <span className="block text-[11px] font-medium text-ink-muted">
-                {storeModule ? 'Conveniência' : isAdmin ? 'Painel de gestão' : isEmployee ? 'Painel da equipe' : 'Estética e conveniência'}
+                {storeModule ? 'Conveniência' : isAdmin ? 'Painel de gestão' : isEmployee ? 'Painel da equipe' : 'Conveniência e estética'}
               </span>
             </div>
           </Link>
@@ -365,7 +367,8 @@ function Shell() {
           {/* Link privado que o dono manda ao cliente: não aparece em menu nenhum */}
           <Route path="/assinatura/:token" element={<SubscriptionSetupPage />} />
 
-          <Route path="/" element={isStaff ? <Navigate to="/admin/patio" replace /> : <WelcomePage />} />
+          {/* Depois do login: a equipe cai na conveniência do painel e o cliente cai direto na loja */}
+          <Route path="/" element={isStaff ? <Navigate to={staffHome} replace /> : isLoggedIn ? <Navigate to="/loja" replace /> : <WelcomePage />} />
           <Route path="/servicos" element={isStaff ? <Navigate to={isAdmin ? '/admin/servicos' : '/admin/patio'} replace /> : <CatalogPage />} />
           {/* Quem é da equipe e abre a loja cai no painel da conveniência */}
           <Route path="/loja" element={isStaff ? <Navigate to={storeHome} replace /> : <StorePage />} />
@@ -382,7 +385,7 @@ function Shell() {
           <Route path="/cancelamento" element={<LegalPage slug="cancellation_policy" />} />
           <Route path="/trocas-e-cancelamentos" element={<LegalPage slug="store_cancellation_policy" />} />
 
-          <Route path="*" element={<Navigate to={isStaff ? '/admin/patio' : '/'} replace />} />
+          <Route path="*" element={<Navigate to={isStaff ? staffHome : '/'} replace />} />
         </Routes>
       </main>
 
@@ -432,7 +435,7 @@ function Shell() {
       <footer className={`border-t border-line bg-surface pb-24 pt-6 text-sm text-ink-muted ${wideNav ? 'xl:pb-6' : 'lg:pb-6'}`}>
         <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 sm:px-6 md:flex-row md:items-center md:justify-between">
           <div className="space-y-2">
-            <p>Studio 85 · Estética automotiva</p>
+            <p>Studio 85 · Conveniência e estética automotiva</p>
             <a href={SHOP_MAPS_URL} target="_blank" rel="noopener noreferrer" className="block hover:text-ink">
               {SHOP_ADDRESS}
             </a>
@@ -465,20 +468,10 @@ function Shell() {
   );
 }
 
-/** Painel em dois módulos: estética automotiva e conveniência (com aviso de pedido novo na loja) */
+/** Painel em dois módulos: conveniência (primeiro, com aviso de pedido novo) e estética automotiva */
 function ModuleSwitch({ store, newOrders, storeHome }: { store: boolean; newOrders: number; storeHome: string }) {
   return (
     <nav aria-label="Módulo do painel" className="inline-grid flex-shrink-0 grid-cols-2 gap-1 rounded-xl bg-subtle p-1">
-      <Link
-        to="/admin/patio"
-        aria-current={!store ? 'page' : undefined}
-        className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition sm:px-3 sm:text-sm ${
-          !store ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted hover:text-ink'
-        }`}
-      >
-        <Car className="h-4 w-4" aria-hidden="true" />
-        Estética automotiva
-      </Link>
       <Link
         to={newOrders > 0 ? '/admin/loja/pedidos' : storeHome}
         aria-current={store ? 'page' : undefined}
@@ -494,6 +487,16 @@ function ModuleSwitch({ store, newOrders, storeHome }: { store: boolean; newOrde
             <span className="sr-only"> {newOrders === 1 ? 'pedido novo' : 'pedidos novos'}</span>
           </span>
         )}
+      </Link>
+      <Link
+        to="/admin/patio"
+        aria-current={!store ? 'page' : undefined}
+        className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition sm:px-3 sm:text-sm ${
+          !store ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted hover:text-ink'
+        }`}
+      >
+        <Car className="h-4 w-4" aria-hidden="true" />
+        Estética automotiva
       </Link>
     </nav>
   );
