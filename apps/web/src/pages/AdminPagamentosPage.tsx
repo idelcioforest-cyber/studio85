@@ -4,19 +4,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw, RotateCcw } from 'lucide-react';
 import { Modal } from '../components/Modal';
 import { Alert, RecipientBanner, useRecipientState } from '../components/RecipientSettings';
+import { OnlineSummary, PagamentosResumo } from '../components/PagamentosResumo';
 import { api } from '../lib/api';
 import { centsToInput, formatDateTime, formatPlate, formatPrice, parsePriceInput, todayISO } from '../lib/format';
-
-interface Summary {
-  soldCents: number;
-  refundedCents: number;
-  netCents: number;
-  platformCents: number;
-  customerFeesCents: number;
-  washerCents: number;
-  pending: { count: number; cents: number };
-  chargebacks: { count: number; cents: number };
-}
 
 interface OnlinePaymentRow {
   id: string;
@@ -26,10 +16,14 @@ interface OnlinePaymentRow {
   refundedCents: number;
   platformFeePercent: number;
   platformCents: number;
+  pixFeeCents: number;
   washerCents: number;
+  onPlatformAccount: boolean;
   customerFeeCents: number;
   installments: number;
   isSubscription: boolean;
+  area: 'WASH' | 'STORE' | null;
+  storeOrder: { code: string; customerName: string; fulfillment: 'DELIVERY' | 'PICKUP' | 'COUNTER' } | null;
   paidAt: string | null;
   createdAt: string;
   failureReason: string | null;
@@ -57,6 +51,8 @@ const statusText: Record<string, { label: string; tone: string }> = {
   EXPIRED: { label: 'Pix expirado', tone: 'border-line-strong bg-subtle text-ink-muted' },
   DISPUTED: { label: 'Chargeback', tone: 'border-danger/30 bg-danger/10 text-danger' },
 };
+
+const FULFILLMENT_LABELS = { DELIVERY: 'entrega', PICKUP: 'retirada', COUNTER: 'balcão' } as const;
 
 const firstOfMonth = () => `${todayISO().slice(0, 8)}01`;
 
@@ -113,7 +109,7 @@ export default function AdminPagamentosPage() {
   // Pagamentos confirmados pelo webhook aparecem sozinhos enquanto a tela está aberta
   const summary = useQuery({
     queryKey: ['admin', 'payments', 'summary', from, to],
-    queryFn: () => api<Summary>(`/admin/payments/summary?from=${from}&to=${to}`),
+    queryFn: () => api<OnlineSummary>(`/admin/payments/summary?from=${from}&to=${to}`),
     refetchInterval: 20_000,
   });
   const list = useQuery({
@@ -142,7 +138,7 @@ export default function AdminPagamentosPage() {
         <div>
           <p className="eyebrow">Financeiro</p>
           <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">Pagamentos online</h1>
-          <p className="mt-1 text-sm text-ink-muted">Pix e cartão pelo app, via Pagar.me, com a parte da estética automotiva separada automaticamente.</p>
+          <p className="mt-1 text-sm text-ink-muted">Pix e cartão pelo app, via Pagar.me: lavagem e conveniência, com a comissão e as taxas separadas.</p>
         </div>
       </header>
 
@@ -186,25 +182,14 @@ export default function AdminPagamentosPage() {
         </div>
       )}
 
-      {tab === 'summary' && summary.data && (
-        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-          {[
-            ['Vendido online', formatPrice(summary.data.soldCents)],
-            ['Estornado', formatPrice(summary.data.refundedCents)],
-            ['Líquido', formatPrice(summary.data.netCents)],
-            ['Estética automotiva', formatPrice(summary.data.washerCents)],
-            [`Comissão da plataforma`, formatPrice(summary.data.platformCents)],
-            ['Taxas pagas pelos clientes', formatPrice(summary.data.customerFeesCents)],
-            ['Aguardando pagamento', `${summary.data.pending.count} · ${formatPrice(summary.data.pending.cents)}`],
-            ['Chargebacks', `${summary.data.chargebacks.count} · ${formatPrice(summary.data.chargebacks.cents)}`],
-          ].map(([label, value]) => (
-            <div key={label} className="card p-4">
-              <dt className="text-xs font-semibold uppercase tracking-wider text-ink-muted">{label}</dt>
-              <dd className="mt-1 text-lg font-extrabold text-ink">{value}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
+      {tab === 'summary' &&
+        (summary.data ? (
+          <PagamentosResumo data={summary.data} />
+        ) : summary.isError ? (
+          <Alert tone="danger">Não foi possível carregar o resumo. Tente de novo em instantes.</Alert>
+        ) : (
+          <p className="py-10 text-center text-sm text-ink-muted">Carregando…</p>
+        ))}
 
       {tab === 'payments' &&
         (list.isLoading ? (
@@ -229,20 +214,30 @@ export default function AdminPagamentosPage() {
                         {when.date} · {when.time}
                       </span>
                     </div>
-                    {p.isSubscription && <p className="text-sm text-ink-muted">Mensalidade de assinatura</p>}
+                    {p.isSubscription && <p className="text-sm text-ink-muted">Lavagem · mensalidade de assinatura</p>}
+                    {p.storeOrder && (
+                      <p className="text-sm text-ink-muted">
+                        Conveniência · <span className="font-mono">{p.storeOrder.code}</span> · {p.storeOrder.customerName} ·{' '}
+                        {FULFILLMENT_LABELS[p.storeOrder.fulfillment]}
+                      </p>
+                    )}
                     {p.appointment && (
                       <p className="text-sm text-ink-muted">
-                        <span className="font-mono">{p.appointment.code}</span> · {p.appointment.customerName} · {p.appointment.vehicleLabel}{' '}
+                        Lavagem · <span className="font-mono">{p.appointment.code}</span> · {p.appointment.customerName} · {p.appointment.vehicleLabel}{' '}
                         <span className="font-mono">{formatPlate(p.appointment.vehiclePlate)}</span>
                       </p>
                     )}
                     {['PAID', 'PARTIALLY_REFUNDED', 'REFUNDED', 'DISPUTED'].includes(p.status) && (
                       <p className="text-xs text-ink-muted">
-                        Estética automotiva {formatPrice(p.washerCents)} · comissão {formatPrice(p.platformCents)} ({p.platformFeePercent}%)
+                        Para você {formatPrice(p.washerCents)} · comissão {formatPrice(p.platformCents)} ({p.platformFeePercent}%)
+                        {p.pixFeeCents > 0 && ` · taxa do Pix ${formatPrice(p.pixFeeCents)}`}
                         {p.customerFeeCents > 0 && ` · taxa paga pelo cliente ${formatPrice(p.customerFeeCents)}`}
                         {p.installments > 1 && ` · ${p.installments}x`}
                         {p.refundedCents > 0 && ` · estornado ${formatPrice(p.refundedCents)}`}
                       </p>
+                    )}
+                    {p.onPlatformAccount && ['PAID', 'PARTIALLY_REFUNDED'].includes(p.status) && (
+                      <p className="text-xs font-semibold text-ink">Caiu na conta da plataforma: a sua parte é repassada.</p>
                     )}
                     {p.failureReason && <p className="text-xs text-danger">{p.failureReason}</p>}
                   </div>

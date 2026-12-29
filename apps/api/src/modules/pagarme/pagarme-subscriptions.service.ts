@@ -5,7 +5,7 @@ import { PagarmeCharge, PagarmeClient, PagarmeError, PagarmeInvoice, PagarmeSubs
 import { pagarmeConfig } from './pagarme.config';
 import { PagarmePaymentsService } from './pagarme-payments.service';
 import { PagarmeRecipientService } from './pagarme-recipient.service';
-import { buildSplit, platformShareCents } from './split-builder';
+import { ON_PLATFORM_ACCOUNT_PERCENT, buildSplit, platformShareCents } from './split-builder';
 
 // Ativa: reconfere a cada 6 h; aguardando a 1ª cobrança: a cada rodada; período vencido: a cada 30 min
 const SYNC_ACTIVE_MS = 6 * 3600_000;
@@ -52,7 +52,7 @@ export class PagarmeSubscriptionsService {
 
     const washer = await this.recipients.activeWasher();
     // Modo temporário sem recebedor da estética automotiva: tudo na conta da plataforma, sem divisão
-    const feePercent = washer ? this.recipients.feePercentFor(washer) : 100;
+    const feePercent = washer ? this.recipients.feePercentFor(washer) : ON_PLATFORM_ACCOUNT_PERCENT;
     const rules = washer ? buildSplit(washer.pagarmeRecipientId!, pagarmeConfig.platformRecipientId, feePercent) : null;
     // Na recorrência o Pagar.me só aceita divisão entre 2 recebedores ou mais
     if (rules && rules.length < 2) {

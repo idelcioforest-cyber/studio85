@@ -10,6 +10,9 @@ import { tap } from 'rxjs/operators';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuthenticatedUser } from '../decorators/current-user.decorator';
 
+/** Rotas de aviso automático (webhooks) que não entram na trilha de auditoria */
+const webhookPaths = () => ['/api/webhook/pagarme', `${(process.env.API_PREFIX || '/api/v1').replace(/\/+$/, '')}/webhooks/whatsapp`];
+
 @Injectable()
 export class AuditLogInterceptor implements NestInterceptor {
   private readonly logger = new Logger(AuditLogInterceptor.name);
@@ -23,12 +26,16 @@ export class AuditLogInterceptor implements NestInterceptor {
     // Registra mutações (POST, PUT, PATCH, DELETE)
     const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method);
     const isLogin = url.includes('/auth/login');
+    // Avisos automáticos de fora (Pagar.me, WhatsApp): trazem dados de clientes de outros sistemas e não são ação de ninguém da equipe.
+    // Só o caminho conta (sem a query string), senão "?x=/webhook/" em qualquer rota escaparia da trilha.
+    const path = String(url).split('?')[0];
+    const isWebhook = webhookPaths().some((route) => path === route || path === `${route}/`);
     // Nas rotas de conta, "code" é o código enviado por e-mail (verificação ou nova senha)
     const maskCode = url.includes('/auth/');
 
     return next.handle().pipe(
       tap(async (responseBody) => {
-        if (isMutation && !isLogin) {
+        if (isMutation && !isLogin && !isWebhook) {
           try {
             const authUser = user as AuthenticatedUser | undefined;
             const action = `${method} ${url}`;

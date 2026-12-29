@@ -113,7 +113,8 @@ export class StoreAdminController {
   @Roles(...OPERATION)
   @Post('orders/:id/deliver')
   deliver(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodValidationPipe(StoreDeliverSchema)) body: StoreDeliverInput) {
-    return this.orders.deliver(id, body, 'STORE', { userId: user.id });
+    // Concluir sem o código do cliente é decisão do dono ou do gerente
+    return this.orders.deliver(id, body, 'STORE', { userId: user.id, canSkipCode: canManage(user.roles) });
   }
 
   @Roles(...OPERATION)

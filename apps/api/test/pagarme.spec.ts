@@ -1,15 +1,15 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { encryptSensitiveData } from '../src/common/utils/crypto.util';
-import { PagarmeClient, PagarmeCharge, PagarmeOrder } from '../src/modules/pagarme/pagarme.client';
+import { PagarmeClient, PagarmeCharge, PagarmeError, PagarmeOrder } from '../src/modules/pagarme/pagarme.client';
 import { PagarmeRecipientService } from '../src/modules/pagarme/pagarme-recipient.service';
 import { PagarmePaymentsService } from '../src/modules/pagarme/pagarme-payments.service';
 import { PagarmeWebhookService } from '../src/modules/pagarme/pagarme-webhook.service';
 import { PagarmeSubscriptionsService } from '../src/modules/pagarme/pagarme-subscriptions.service';
 import { normalizeOnlineFees } from '@autowash/shared';
 import { pagarmeConfig } from '../src/modules/pagarme/pagarme.config';
-import { buildSplit } from '../src/modules/pagarme/split-builder';
+import { buildSplit, paymentShares } from '../src/modules/pagarme/split-builder';
 
 /** Pagar.me de mentira: guarda o que foi enviado e responde como a API v5 */
 class FakePagarme {
@@ -333,5 +333,112 @@ describe('Pagar.me: split, cobrança, estorno e webhook', () => {
     } finally {
       process.env.PAGARME_FEE_CARD_PERCENTS = original;
     }
+  });
+
+  it('12. Divisão no painel do dono: comissão combinada (também no modo temporário), taxa do Pix por conta da estética', () => {
+    const rates = { commissionPercent: 5, pixCostPercent: 1.19 };
+    const base = { refundedCents: 0, customerFeeCents: 0 };
+    // Pix de R$ 150 com divisão: 5% da plataforma, 1,19% do Pagar.me (R$ 1,79, igual ao cobrado na conta)
+    expect(paymentShares({ ...base, method: 'PIX', amountCents: 15000, platformFeePercent: 5 }, rates)).toEqual({
+      netCents: 15000, commissionPercent: 5, commissionCents: 750, customerFeeCents: 0, pixFeeCents: 179, chargebackCents: 0, washerCents: 14071, onPlatformAccount: false,
+    });
+    // Modo temporário (gravado com 100%): a comissão continua 5% e o resto é repassado
+    expect(paymentShares({ ...base, method: 'PIX', amountCents: 10000, platformFeePercent: 100 }, rates)).toMatchObject({
+      commissionPercent: 5, commissionCents: 500, pixFeeCents: 119, washerCents: 9381, onPlatformAccount: true,
+    });
+    // Cartão: a taxa do cartão é do cliente; a comissão incide sobre o valor pago
+    expect(paymentShares({ ...base, method: 'CREDIT_CARD', amountCents: 10405, customerFeeCents: 405, platformFeePercent: 5 }, rates)).toMatchObject({
+      commissionCents: 520, customerFeeCents: 405, pixFeeCents: 0, washerCents: 9480,
+    });
+    // Chargeback: o valor contestado sai da parte da estética (não entra no repasse)
+    expect(paymentShares({ ...base, status: 'DISPUTED', method: 'CREDIT_CARD', amountCents: 10000, platformFeePercent: 100 }, rates)).toMatchObject({
+      chargebackCents: 10000, commissionCents: 500, washerCents: -500, onPlatformAccount: true,
+    });
+    // Pix devolvido inteiro: sem comissão, mas a taxa do Pix não volta
+    expect(paymentShares({ ...base, method: 'PIX', amountCents: 10000, refundedCents: 10000, platformFeePercent: 5 }, rates)).toMatchObject({
+      netCents: 0, commissionCents: 0, pixFeeCents: 119, washerCents: -119,
+    });
+  });
+
+  it('13. Resumo e lista do dono: só pagamentos do Studio 85, com a área e a comissão real', async () => {
+    const summary = await payments.summary();
+    expect(summary.rates).toMatchObject({ commissionPercent: 10, pixCostPercent: 1.19 });
+    expect(summary.areas.wash.count + summary.areas.store.count).toBeGreaterThan(0);
+    const rows = await payments.list();
+    const ours = rows.filter((r) => r.appointment?.customerName === 'Cliente Teste Pagar.me');
+    expect(ours.length).toBeGreaterThan(0);
+    expect(ours.every((r) => r.area === 'WASH')).toBe(true);
+    // O Pix do modo temporário mostra a comissão combinada, não os 100% gravados
+    const fallback = ours.find((r) => r.onPlatformAccount);
+    expect(fallback?.platformFeePercent).toBe(10);
+  });
+
+  it('14. Cartão: com um em andamento no mesmo pedido, espera; 5 recusados na hora, bloqueia', async () => {
+    const a = await newAppointment(`TST-LIM-${Date.now() % 100000}`);
+    fake.nextCardStatus = 'failed';
+    const first = await payments.createCard(userId, a.id, { cardToken: 'token_recusado', installments: 1 });
+    expect(first.status).toBe('FAILED');
+    const pay = await prisma.payment.findUniqueOrThrow({ where: { id: first.id } });
+
+    // Cartão ainda sem resposta no mesmo pedido: não cobra de novo
+    await prisma.payment.update({ where: { id: pay.id }, data: { status: 'PENDING' } });
+    await expect(payments.assertCardAttempts(userId, pay.orderId)).rejects.toBeInstanceOf(ConflictException);
+    await prisma.payment.update({ where: { id: pay.id }, data: { status: 'FAILED' } });
+
+    for (let i = 0; i < 4; i++) await payments.createCard(userId, a.id, { cardToken: `token_recusado_${i}`, installments: 1 });
+    const before = fake.orders.length;
+    await expect(payments.createCard(userId, a.id, { cardToken: 'token_mais_um', installments: 1 })).rejects.toBeInstanceOf(BadRequestException);
+    expect(fake.orders.length).toBe(before);
+    // Não fica bloqueando os outros testes deste usuário
+    await prisma.payment.updateMany({ where: { orderId: pay.orderId, status: 'FAILED' }, data: { createdAt: new Date(Date.now() - 2 * 3_600_000) } });
+    fake.nextCardStatus = 'paid';
+  });
+
+  it('14b. Cartão: vários envios ao mesmo tempo no mesmo pedido cobram uma vez só', async () => {
+    const a = await newAppointment(`TST-RAJ-${Date.now() % 100000}`);
+    fake.nextCardStatus = 'paid';
+    // O Pagar.me demora a responder: os envios chegam enquanto o primeiro ainda está em andamento
+    const slow = jest.spyOn(fake, 'createOrder').mockImplementation(async function (this: FakePagarme, body) {
+      await new Promise((r) => setTimeout(r, 300));
+      return FakePagarme.prototype.createOrder.call(this, body);
+    });
+    try {
+      const before = fake.orders.length;
+      const results = await Promise.allSettled(
+        [1, 2, 3, 4].map((i) => payments.createCard(userId, a.id, { cardToken: `token_rajada_${i}`, installments: 1 })),
+      );
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(results.filter((r) => r.status === 'rejected').every((r) => (r as PromiseRejectedResult).reason instanceof ConflictException)).toBe(true);
+      expect(fake.orders.length - before).toBe(1);
+    } finally {
+      slow.mockRestore();
+    }
+  });
+
+  it('15. Webhook: pedido que não existe mais no Pagar.me (404) não fica tentando de novo', async () => {
+    const getOrder = jest.spyOn(fake, 'getOrder').mockRejectedValue(new PagarmeError('Not found', 404));
+    const timers = jest.spyOn(global, 'setTimeout');
+    try {
+      const event = { id: 'hook_test_gone', type: 'order.paid', data: { id: 'or_que_sumiu', metadata: { source: 'studio85' } } };
+      expect((await webhooks.receive(event)).status).toBe('stored');
+      const stored = await prisma.pagarmeWebhookEvent.findUniqueOrThrow({ where: { eventId: 'hook_test_gone' } });
+      await webhooks.process(stored.id);
+      const after = await prisma.pagarmeWebhookEvent.findUniqueOrThrow({ where: { id: stored.id } });
+      expect(after.processedAt).toBeNull();
+      expect(after.error).toBeTruthy();
+      // Sem tentativa sobrando: a varredura de 5 em 5 minutos também não pega de novo
+      expect(after.attempts).toBe(5);
+      expect(timers.mock.calls.filter(([, delay]) => Number(delay) >= 30_000)).toHaveLength(0);
+    } finally {
+      timers.mockRestore();
+      getOrder.mockRestore();
+    }
+  });
+
+  it('16. Webhook: o mesmo aviso chegando duas vezes ao mesmo tempo é gravado uma vez só', async () => {
+    const event = { id: 'hook_test_twice', type: 'order.updated', data: { id: 'or_test_1', metadata: { source: 'studio85' } } };
+    const results = await Promise.all([webhooks.receive(event), webhooks.receive(event)]);
+    expect(results.map((r) => r.status).sort()).toEqual(['duplicate', 'stored']);
+    expect(await prisma.pagarmeWebhookEvent.count({ where: { eventId: 'hook_test_twice' } })).toBe(1);
   });
 });

@@ -5,6 +5,8 @@ import {
   BadRequestException,
   ServiceUnavailableException,
   Logger,
+  HttpException,
+  HttpStatus,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -30,6 +32,43 @@ import {
 } from '../../common/utils/crypto.util';
 
 const STAFF_ROLES = ['ADMIN', 'MANAGER', 'ATTENDANT', 'WASHER'];
+
+/**
+ * Senha errada várias vezes: espera 15 minutos. Conta por e-mail e endereço de quem tenta (10 erros), para que
+ * outra pessoa não trave a conta de alguém só sabendo o e-mail; e tem um teto maior por conta (50 erros),
+ * contra quem troca de endereço. Entrar com a senha certa ou trocar a senha por "Esqueci minha senha" zera tudo.
+ */
+const LOGIN_MAX_FAILURES = 10;
+const LOGIN_MAX_FAILURES_PER_ACCOUNT = 50;
+const LOGIN_WINDOW_MS = 15 * 60_000;
+const loginFailures = new Map<string, { count: number; since: number }>();
+const loginKeys = (email: string, ip?: string) => [`ip:${ip || '?'}|${email}`, `conta:${email}`];
+
+function loginBlocked(key: string, max: number) {
+  const entry = loginFailures.get(key);
+  return Boolean(entry && Date.now() - entry.since < LOGIN_WINDOW_MS && entry.count >= max);
+}
+
+function assertLoginAllowed(email: string, ip?: string) {
+  const [byAddress, byAccount] = loginKeys(email, ip);
+  if (loginBlocked(byAddress, LOGIN_MAX_FAILURES) || loginBlocked(byAccount, LOGIN_MAX_FAILURES_PER_ACCOUNT)) {
+    throw new HttpException('Muitas tentativas com senha errada. Espere 15 minutos ou use "Esqueci minha senha".', HttpStatus.TOO_MANY_REQUESTS);
+  }
+}
+
+function recordLoginFailure(email: string, ip?: string) {
+  const now = Date.now();
+  if (loginFailures.size > 5000) for (const [key, value] of loginFailures) if (now - value.since > LOGIN_WINDOW_MS) loginFailures.delete(key);
+  for (const key of loginKeys(email, ip)) {
+    const entry = loginFailures.get(key);
+    if (!entry || now - entry.since > LOGIN_WINDOW_MS) loginFailures.set(key, { count: 1, since: now });
+    else entry.count++;
+  }
+}
+
+function clearLoginFailures(email: string) {
+  for (const key of [...loginFailures.keys()]) if (key === `conta:${email}` || key.endsWith(`|${email}`)) loginFailures.delete(key);
+}
 const STAFF_SESSION_SECONDS = 16 * 60 * 60;
 const CLIENT_SESSION_SECONDS = 24 * 60 * 60;
 const CLIENT_REMEMBER_SECONDS = 30 * 24 * 60 * 60;
@@ -376,13 +415,17 @@ export class AuthService {
       },
     });
 
+    // Quem travou a conta errando a senha não segura o dono depois da troca
+    clearLoginFailures(input.email.trim().toLowerCase());
     return { success: true, message: 'Senha alterada. Você já pode entrar com a nova senha.' };
   }
 
   /**
    * Login seguro com verificação de credenciais e geração de tokens
    */
-  async login(input: LoginInput) {
+  async login(input: LoginInput, ip?: string) {
+    const email = input.email.trim().toLowerCase();
+    assertLoginAllowed(email, ip);
     const user = await this.prisma.user.findUnique({
       where: { email: input.email },
       include: {
@@ -395,13 +438,16 @@ export class AuthService {
     });
 
     if (!user) {
+      recordLoginFailure(email, ip);
       throw new UnauthorizedException('Credenciais inválidas.');
     }
 
     const isPasswordValid = await verifyPassword(user.passwordHash, input.password);
     if (!isPasswordValid) {
+      recordLoginFailure(email, ip);
       throw new UnauthorizedException('Credenciais inválidas.');
     }
+    clearLoginFailures(email);
 
     if (user.status === 'PENDING_VERIFICATION') {
       throw new UnauthorizedException('Sua conta ainda não foi ativada. Verifique o código em seu e-mail.');
@@ -446,6 +492,9 @@ export class AuthService {
    * Primeiro acesso de cliente cadastrado pela equipe: troca a senha provisória e completa os dados
    */
   async completeProfile(userId: string, input: CompleteProfileInput, ipAddress?: string, userAgent?: string) {
+    // Só no primeiro acesso: depois disso, trocar senha ou CPF por aqui dispensaria a senha atual
+    const current = await this.prisma.user.findUnique({ where: { id: userId }, select: { mustChangePassword: true, profileIncomplete: true } });
+    if (!current?.mustChangePassword && !current?.profileIncomplete) throw new BadRequestException('Seu cadastro já está completo.');
     const lookupHash = generateLookupHash(input.cpf);
     const cpfOwner = await this.prisma.user.findFirst({
       where: { cpfLookupHash: lookupHash, NOT: { id: userId } },

@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { SkipThrottle } from '@nestjs/throttler';
+import { Throttle } from '@nestjs/throttler';
 import {
   CardPaymentInput,
   CardPaymentSchema,
@@ -42,6 +42,7 @@ export class PagarmeController {
 
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('appointments/:id/payments/pix')
   @ApiOperation({ summary: 'Gerar Pix (com split) para pagar o agendamento agora' })
   pix(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
@@ -50,6 +51,8 @@ export class PagarmeController {
 
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
+  // Sem limite, a rota serviria para testar cartões roubados na conta do Pagar.me
+  @Throttle({ default: { limit: 6, ttl: 60_000 } })
   @Post('appointments/:id/payments/card')
   @ApiOperation({ summary: 'Pagar com cartão (só o token do cartão chega ao servidor)' })
   card(
@@ -159,7 +162,8 @@ export class PagarmeController {
 
   /** Fora do prefixo /api/v1: é o endereço cadastrado no painel do Pagar.me */
   @Public()
-  @SkipThrottle()
+  // A conta é compartilhada: chegam também os avisos dos outros sistemas, mas nunca perto deste limite
+  @Throttle({ default: { limit: 300, ttl: 60_000 } })
   @Post('api/webhook/pagarme')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Webhook do Pagar.me (reconsulta a API antes de agir)' })

@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { CardPaymentInput } from '@autowash/shared';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { decryptSensitiveData } from '../../common/utils/crypto.util';
 import { PagarmePaymentsService, OnlineChargeTarget } from '../pagarme/pagarme-payments.service';
@@ -52,21 +53,28 @@ export class StorePaymentsService {
 
     const paymentOrder =
       order.paymentOrder ??
-      (await this.prisma.order.create({
-        data: {
-          storeOrderId: order.id,
-          userId,
-          subtotalCents: order.subtotalCents - order.discountCents,
-          discountCents: 0,
-          totalCents: order.totalCents,
-        },
-      }));
+      (await this.prisma.order
+        .create({
+          data: {
+            storeOrderId: order.id,
+            userId,
+            subtotalCents: order.subtotalCents - order.discountCents,
+            discountCents: 0,
+            totalCents: order.totalCents,
+          },
+        })
+        .catch(async (error) => {
+          // Dois envios ao mesmo tempo no primeiro pagamento: o outro já criou o pedido, usa o mesmo
+          if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) throw error;
+          return this.prisma.order.findUniqueOrThrow({ where: { storeOrderId: order.id } });
+        }));
     const units = order.items.reduce((sum, i) => sum + i.quantity, 0);
     return {
       method: order.paymentMethod,
       baseCents: order.totalCents,
       target: {
         orderId: paymentOrder.id,
+        payerId: userId,
         user,
         itemCode: order.code,
         itemDescription: `Conveniência ${order.code} · ${units} ${units === 1 ? 'item' : 'itens'}${order.deliveryFeeCents ? ' + entrega' : ''}`,
@@ -114,17 +122,22 @@ export class StorePaymentsService {
 
   /** Estorno total do que foi pago pelo app (cancelamento do pedido) */
   async refundOrder(storeOrderId: string, reason: string, adminUserId: string | null): Promise<string | null> {
-    const paid = await this.prisma.payment.findFirst({
+    // Todos os pagamentos pagos do pedido (ex.: Pix e cartão pagos os dois)
+    const paid = await this.prisma.payment.findMany({
       where: { provider: 'PAGARME', status: { in: ['PAID', 'PARTIALLY_REFUNDED'] }, order: { storeOrderId } },
     });
-    if (!paid) return null;
-    try {
-      await this.payments.refund(paid.id, { reason }, adminUserId);
-      return 'O valor pago pelo app foi estornado.';
-    } catch (error) {
-      this.logger.error(`Estorno do pedido ${storeOrderId} falhou: ${(error as Error).message}`);
-      return 'Não foi possível estornar automaticamente: faça o estorno em Caixa > Pagamentos online.';
+    if (!paid.length) return null;
+    const failed: string[] = [];
+    for (const p of paid) {
+      try {
+        await this.payments.refund(p.id, { reason }, adminUserId);
+      } catch (error) {
+        failed.push(p.id);
+        this.logger.error(`Estorno do pedido ${storeOrderId} (pagamento ${p.id}) falhou: ${(error as Error).message}`);
+      }
     }
+    if (failed.length) return 'Não foi possível estornar automaticamente: faça o estorno em Financeiro > Pagamentos online.';
+    return paid.length > 1 ? 'Os valores pagos pelo app foram estornados.' : 'O valor pago pelo app foi estornado.';
   }
 
 }

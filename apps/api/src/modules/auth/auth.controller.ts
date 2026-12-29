@@ -44,6 +44,7 @@ export class AuthController {
 
   @Public()
   @Post('register')
+  @Throttle({ default: { limit: 8, ttl: 60_000 } })
   @ApiOperation({ summary: 'Autocadastro de cliente' })
   @ApiResponse({ status: 201, description: 'Cadastro iniciado com sucesso' })
   @ApiResponse({ status: 409, description: 'Dados já cadastrados no sistema' })
@@ -58,6 +59,7 @@ export class AuthController {
 
   @Public()
   @Post('verify-email')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Validação do código de e-mail de 6 dígitos' })
   async verifyEmail(
@@ -68,6 +70,7 @@ export class AuthController {
 
   @Public()
   @Post('resend-code')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Reenvio de código de verificação' })
   async resendCode(
@@ -100,13 +103,15 @@ export class AuthController {
 
   @Public()
   @Post('login')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Login seguro de usuário' })
   async login(
     @Body(new ZodValidationPipe(LoginSchema)) body: LoginInput,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const { accessToken, cookieMaxAgeMs, ...result } = await this.authService.login(body);
+    const { accessToken, cookieMaxAgeMs, ...result } = await this.authService.login(body, req.ip || req.socket.remoteAddress);
 
     // Cookie seguro HttpOnly/SameSite para proteção contra roubo de tokens via XSS
     res.cookie('autowash_access_token', accessToken, {

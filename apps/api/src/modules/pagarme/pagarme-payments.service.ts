@@ -15,7 +15,7 @@ import { addDays, toZonedDateString, zonedTimeToUtc } from '../../common/utils/t
 import { PagarmeCharge, PagarmeClient, PagarmeError, PagarmeOrder } from './pagarme.client';
 import { pagarmeConfig } from './pagarme.config';
 import { PagarmeRecipientService } from './pagarme-recipient.service';
-import { buildSplit, customerFeeKept, platformShareCents } from './split-builder';
+import { ON_PLATFORM_ACCOUNT_PERCENT, ShareRates, buildSplit, paymentShares, platformShareCents } from './split-builder';
 
 const PIX_EXPIRES_IN_SECONDS = 1800;
 const SYNC_MIN_INTERVAL_MS = 5000;
@@ -29,11 +29,16 @@ const PAYABLE_STATUSES = ['CONFIRMED', 'CHECK_IN', 'IN_PROGRESS', 'READY'];
 // Status em que o dinheiro entrou (mesmo que depois estornado ou contestado)
 const SETTLED: PaymentStatus[] = ['PAID', 'PARTIALLY_REFUNDED', 'REFUNDED', 'DISPUTED'];
 
-type PaymentWithAppointment = Prisma.PaymentGetPayload<{ include: { order: { include: { appointment: true } } } }>;
+const ADMIN_ROW_INCLUDE = {
+  order: { include: { appointment: true, storeOrder: { select: { code: true, customerName: true, fulfillment: true } } } },
+} satisfies Prisma.PaymentInclude;
+type AdminPaymentRow = Prisma.PaymentGetPayload<{ include: typeof ADMIN_ROW_INCLUDE }>;
 
 /** Quem paga e o que está sendo pago numa cobrança online (agendamento ou pedido da conveniência) */
 export interface OnlineChargeTarget {
   orderId: string;
+  /** Conta do app que está pagando (freio de tentativas com cartão) */
+  payerId: string;
   user: { name: string; email: string; cpf: string; phone: string };
   itemCode: string;
   itemDescription: string;
@@ -103,7 +108,7 @@ export class PagarmePaymentsService {
     if (reusable) return this.view(reusable);
 
     const charge = pixCharge(appointment.totalPriceCents, await this.feeRates());
-    return this.createOnline(appointment, user, order, 'PIX', charge, 1, (split) => ({
+    return this.createOnline(userId, appointment, user, order, 'PIX', charge, 1, (split) => ({
       payment_method: 'pix',
       pix: { expires_in: PIX_EXPIRES_IN_SECONDS },
       ...(split ? { split } : {}),
@@ -115,11 +120,29 @@ export class PagarmePaymentsService {
     const rates = await this.feeRates();
     const installments = Math.min(input.installments, rates.maxInstallments);
     const charge = cardCharge(appointment.totalPriceCents, installments, rates);
-    return this.createOnline(appointment, user, order, 'CREDIT_CARD', charge, installments, (split) => ({
+    return this.createOnline(userId, appointment, user, order, 'CREDIT_CARD', charge, installments, (split) => ({
       payment_method: 'credit_card',
       credit_card: { installments, statement_descriptor: 'STUDIO85', card_token: input.cardToken },
       ...(split ? { split } : {}),
     }));
+  }
+
+  /**
+   * Freio para cartão: muitas recusas seguidas da mesma conta parecem teste de cartão roubado (risco de bloqueio
+   * da conta do Pagar.me), e dois envios ao mesmo tempo poderiam cobrar duas vezes.
+   */
+  async assertCardAttempts(userId: string, orderId: string, db: Prisma.TransactionClient = this.prisma) {
+    const recent = (minutes: number) => ({ gt: new Date(Date.now() - minutes * 60_000) });
+    const mine = { OR: [{ order: { userId } }, { order: { appointment: { userId } } }, { order: { storeOrder: { userId } } }] };
+    const card = { provider: 'PAGARME' as const, method: 'CREDIT_CARD' as const };
+    const [failed, runningMine, runningHere] = await Promise.all([
+      db.payment.count({ where: { ...card, ...mine, status: 'FAILED', createdAt: recent(60) } }),
+      db.payment.count({ where: { ...card, ...mine, status: 'PENDING', createdAt: recent(2) } }),
+      db.payment.count({ where: { ...card, orderId, status: 'PENDING', createdAt: recent(2) } }),
+    ]);
+    if (runningHere > 0) throw new ConflictException('Já tem um pagamento com cartão em andamento. Aguarde a resposta.');
+    // Os cartões ainda sem resposta contam junto: uma rajada ao mesmo tempo não passa do limite
+    if (failed + runningMine >= 5) throw new BadRequestException('Muitas tentativas com cartão na última hora. Pague com Pix, na loja ou tente mais tarde.');
   }
 
   /** Consulta do cliente (polling do Pix): reconsulta a API no máximo a cada 5 s enquanto estiver pendente */
@@ -299,23 +322,40 @@ export class PagarmePaymentsService {
     const range = this.range(from, to);
     const payments = await this.prisma.payment.findMany({
       where: { provider: 'PAGARME', createdAt: { gte: range.start, lt: range.end } },
-      include: { order: { include: { appointment: true } } },
+      include: ADMIN_ROW_INCLUDE,
       orderBy: { createdAt: 'desc' },
       take: 300,
     });
     return payments.map((p) => this.adminRow(p));
   }
 
+  /**
+   * Resumo do dono: só os pagamentos do Studio 85 (lavagem e conveniência), gravados aqui. A conta do Pagar.me
+   * é compartilhada com outros sistemas, que nunca entram nestas contas.
+   */
   async summary(from?: string, to?: string) {
     const range = this.range(from, to);
-    const payments = await this.prisma.payment.findMany({
-      where: { provider: 'PAGARME', createdAt: { gte: range.start, lt: range.end } },
-      select: { status: true, amountCents: true, refundedCents: true, platformFeePercent: true, customerFeeCents: true },
-    });
-    let soldCents = 0;
-    let refundedCents = 0;
-    let platformCents = 0;
-    let customerFeesCents = 0;
+    const [payments, fees, washer] = await Promise.all([
+      this.prisma.payment.findMany({
+        where: { provider: 'PAGARME', createdAt: { gte: range.start, lt: range.end } },
+        select: {
+          status: true,
+          method: true,
+          amountCents: true,
+          refundedCents: true,
+          platformFeePercent: true,
+          customerFeeCents: true,
+          order: { select: { storeOrderId: true } },
+        },
+      }),
+      this.feeRates(),
+      this.recipients.activeWasher(),
+    ]);
+    const rates = this.shareRates();
+    const area = () => ({ count: 0, netCents: 0, washerCents: 0 });
+    const areas = { wash: area(), store: area() };
+    const totals = { soldCents: 0, refundedCents: 0, platformCents: 0, customerFeesCents: 0, pixFeesCents: 0, chargebacksCents: 0, washerCents: 0 };
+    const platformAccount = { count: 0, netCents: 0, toTransferCents: 0 };
     const pending = { count: 0, cents: 0 };
     const chargebacks = { count: 0, cents: 0 };
     for (const p of payments) {
@@ -324,30 +364,52 @@ export class PagarmePaymentsService {
         pending.cents += p.amountCents;
       }
       if (!SETTLED.includes(p.status)) continue;
-      soldCents += p.amountCents;
-      refundedCents += p.refundedCents;
-      // Estorno desfaz o split na proporção: a comissão incide só sobre o que ficou
-      platformCents += platformShareCents(p.amountCents - p.refundedCents, p.platformFeePercent ?? 0);
-      customerFeesCents += customerFeeKept(p);
+      const share = paymentShares(p, rates);
+      totals.soldCents += p.amountCents;
+      totals.refundedCents += p.refundedCents;
+      // Estorno desfaz a divisão na proporção: a comissão incide só sobre o que ficou
+      totals.platformCents += share.commissionCents;
+      totals.customerFeesCents += share.customerFeeCents;
+      totals.pixFeesCents += share.pixFeeCents;
+      totals.chargebacksCents += share.chargebackCents;
+      totals.washerCents += share.washerCents;
+      const target = p.order.storeOrderId ? areas.store : areas.wash;
+      target.count++;
+      target.netCents += share.netCents;
+      target.washerCents += share.washerCents;
+      if (share.onPlatformAccount) {
+        platformAccount.count++;
+        platformAccount.netCents += share.netCents;
+        platformAccount.toTransferCents += share.washerCents;
+      }
       if (p.status === 'DISPUTED') {
         chargebacks.count++;
         chargebacks.cents += p.amountCents;
       }
     }
-    const netCents = soldCents - refundedCents;
     return {
       from: range.from,
       to: range.to,
-      soldCents,
-      refundedCents,
-      netCents,
-      platformCents,
-      // Taxa do Pagar.me paga pelos clientes: o Pagar.me desconta, então não chega ao lava-jato
-      customerFeesCents,
-      washerCents: netCents - platformCents - customerFeesCents,
+      ...totals,
+      netCents: totals.soldCents - totals.refundedCents,
+      areas,
+      // Modo temporário: o que caiu na conta da plataforma e a parte da estética automotiva a repassar
+      platformAccount,
       pending,
       chargebacks,
+      rates: {
+        commissionPercent: rates.commissionPercent,
+        pixCostPercent: rates.pixCostPercent,
+        cardPercents: fees.cardPercentBp.map((bp) => bp / 100),
+        maxInstallments: fees.maxInstallments,
+        // Pagamentos novos caem na conta da plataforma (sem recebedor liberado e com o modo temporário ligado)
+        onPlatformAccountNow: !washer && pagarmeConfig.fallbackToPlatform,
+      },
     };
+  }
+
+  private shareRates(): ShareRates {
+    return { commissionPercent: pagarmeConfig.platformFeePercent, pixCostPercent: pagarmeConfig.pixCostPercent };
   }
 
   async view(p: Payment) {
@@ -373,28 +435,32 @@ export class PagarmePaymentsService {
     };
   }
 
-  private adminRow(p: PaymentWithAppointment | Payment) {
-    const appointment = 'order' in p ? (p as PaymentWithAppointment).order.appointment : null;
-    const net = p.amountCents - p.refundedCents;
-    const fee = p.platformFeePercent ?? 0;
+  private adminRow(p: AdminPaymentRow | Payment) {
+    const order = 'order' in p ? (p as AdminPaymentRow).order : null;
+    const appointment = order?.appointment ?? null;
+    const share = SETTLED.includes(p.status) ? paymentShares(p, this.shareRates()) : null;
     return {
       id: p.id,
       status: p.status,
       method: p.method,
       amountCents: p.amountCents,
       refundedCents: p.refundedCents,
-      platformFeePercent: fee,
+      platformFeePercent: share?.commissionPercent ?? (p.platformFeePercent === ON_PLATFORM_ACCOUNT_PERCENT ? pagarmeConfig.platformFeePercent : (p.platformFeePercent ?? 0)),
       customerFeeCents: p.customerFeeCents,
       installments: p.installments,
-      platformCents: SETTLED.includes(p.status) ? platformShareCents(net, fee) : 0,
-      washerCents: SETTLED.includes(p.status) ? net - platformShareCents(net, fee) - customerFeeKept(p) : 0,
+      platformCents: share?.commissionCents ?? 0,
+      pixFeeCents: share?.pixFeeCents ?? 0,
+      washerCents: share?.washerCents ?? 0,
+      // Caiu na conta da plataforma (modo temporário): a parte da estética automotiva é repassada
+      onPlatformAccount: p.platformFeePercent === ON_PLATFORM_ACCOUNT_PERCENT,
       paidAt: p.paidAt,
       createdAt: p.createdAt,
       failureReason: p.failureReason,
       card: p.cardLast4 ? { brand: p.cardBrand, last4: p.cardLast4 } : null,
       chargeId: p.providerTransactionId,
+      area: order ? (order.storeOrderId ? 'STORE' : 'WASH') : null,
       // Mensalidade de assinatura não tem agendamento
-      isSubscription: 'order' in p ? Boolean((p as PaymentWithAppointment).order.subscriptionId) : false,
+      isSubscription: Boolean(order?.subscriptionId),
       appointment: appointment
         ? {
             code: appointment.readableCode,
@@ -403,6 +469,9 @@ export class PagarmePaymentsService {
             vehiclePlate: appointment.vehiclePlate,
             startsAt: appointment.startsAt,
           }
+        : null,
+      storeOrder: order?.storeOrder
+        ? { code: order.storeOrder.code, customerName: order.storeOrder.customerName, fulfillment: order.storeOrder.fulfillment }
         : null,
     };
   }
@@ -430,16 +499,22 @@ export class PagarmePaymentsService {
 
     const order =
       appointment.order ??
-      (await this.prisma.order.create({
-        data: {
-          appointmentId: appointment.id,
-          userId,
-          subtotalCents: appointment.totalPriceCents - appointment.telebuscaFeeCents,
-          telebuscaFeeCents: appointment.telebuscaFeeCents,
-          totalCents: appointment.totalPriceCents,
-        },
-        include: { payments: true },
-      }));
+      (await this.prisma.order
+        .create({
+          data: {
+            appointmentId: appointment.id,
+            userId,
+            subtotalCents: appointment.totalPriceCents - appointment.telebuscaFeeCents,
+            telebuscaFeeCents: appointment.telebuscaFeeCents,
+            totalCents: appointment.totalPriceCents,
+          },
+          include: { payments: true },
+        })
+        .catch(async (error) => {
+          // Dois envios ao mesmo tempo no primeiro pagamento: o outro já criou o pedido, usa o mesmo
+          if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) throw error;
+          return this.prisma.order.findUniqueOrThrow({ where: { appointmentId: appointment.id }, include: { payments: true } });
+        }));
 
     return {
       appointment,
@@ -449,6 +524,7 @@ export class PagarmePaymentsService {
   }
 
   private async createOnline(
+    payerId: string,
     appointment: Awaited<ReturnType<PagarmePaymentsService['loadPayable']>>['appointment'],
     user: { name: string; email: string; cpf: string; phone: string },
     order: { id: string },
@@ -461,6 +537,7 @@ export class PagarmePaymentsService {
     return this.chargeOrder(
       {
         orderId: order.id,
+        payerId,
         user,
         itemCode: appointment.readableCode,
         itemDescription: `${services} · ${appointment.vehicleLabel}`,
@@ -510,25 +587,33 @@ export class PagarmePaymentsService {
     const user = target.user;
     const washer = await this.recipients.activeWasher();
     // Modo temporário sem recebedor do lava-jato: o valor todo fica na conta da plataforma, sem divisão
-    const feePercent = washer ? this.recipients.feePercentFor(washer) : 100;
+    const feePercent = washer ? this.recipients.feePercentFor(washer) : ON_PLATFORM_ACCOUNT_PERCENT;
     const split = washer ? buildSplit(washer.pagarmeRecipientId!, pagarmeConfig.platformRecipientId, feePercent) : undefined;
     const amount = price.totalCents;
     const platformCents = platformShareCents(amount, feePercent);
 
-    const payment = await this.prisma.payment.create({
-      data: {
-        orderId: target.orderId,
-        provider: 'PAGARME',
-        method,
-        amountCents: amount,
-        status: 'PENDING',
-        platformFeePercent: feePercent,
-        platformFeeCents: platformCents,
-        recipientCents: amount - platformCents,
-        customerFeeCents: price.feeCents,
-        installments,
-      },
-    });
+    const data = {
+      orderId: target.orderId,
+      provider: 'PAGARME' as const,
+      method,
+      amountCents: amount,
+      status: 'PENDING' as const,
+      platformFeePercent: feePercent,
+      platformFeeCents: platformCents,
+      recipientCents: amount - platformCents,
+      customerFeeCents: price.feeCents,
+      installments,
+    };
+    // Cartão: confere o freio e já grava o pagamento em andamento sob a trava da conta, para que envios ao
+    // mesmo tempo (duas abas, um script) entrem um de cada vez e vejam o anterior
+    const payment =
+      method === 'CREDIT_CARD'
+        ? await this.prisma.$transaction(async (tx) => {
+            await tx.$queryRaw`SELECT id FROM users WHERE id = ${target.payerId} FOR UPDATE`;
+            await this.assertCardAttempts(target.payerId, target.orderId, tx);
+            return tx.payment.create({ data });
+          })
+        : await this.prisma.payment.create({ data });
 
     const body = {
       code: payment.id,
@@ -596,6 +681,8 @@ export class PagarmePaymentsService {
         if (wasSettled) return { status: refunded > 0 ? refundState() : 'REFUNDED', refundedCents: refunded || payment.amountCents, failureReason: null };
         return { status: payment.method === 'PIX' ? 'EXPIRED' : 'FAILED', refundedCents: 0, failureReason: payment.method === 'PIX' ? 'Pix expirado' : reason };
       default:
+        // Aviso atrasado (ex.: "processing" depois do "paid"): o que já foi pago não volta a ficar pendente
+        if (SETTLED.includes(payment.status)) return { status: payment.status, refundedCents: Math.max(refunded, payment.refundedCents), failureReason: payment.failureReason };
         return { status: 'PENDING', refundedCents: refunded, failureReason: null };
     }
   }

@@ -91,6 +91,9 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
     private register: StoreRegisterService,
   ) {}
 
+  // Estornos de pagamento repetido em andamento (o servidor roda um processo só)
+  private readonly refunding = new Set<string>();
+
   onModuleInit() {
     this.pagarme.onPaymentChange((payment, storeOrderId) => (storeOrderId ? this.onPayment(storeOrderId, payment) : Promise.resolve()));
     this.sweeper = setInterval(() => this.expireUnpaid().catch(() => undefined), 60_000);
@@ -108,7 +111,10 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
     const state = this.config.openState(settings);
     const issues: { code: string; message: string }[] = [];
 
-    const ids = [...new Set(input.items.map((i) => i.productId))];
+    const merged = new Map<string, number>();
+    for (const i of input.items) merged.set(i.productId, (merged.get(i.productId) ?? 0) + i.quantity);
+    input = { ...input, items: [...merged].map(([productId, quantity]) => ({ productId, quantity })) };
+    const ids = [...merged.keys()];
     const products = ids.length
       ? await this.prisma.storeProduct.findMany({ where: { id: { in: ids } }, include: { category: true } })
       : [];
@@ -543,14 +549,15 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
    * Concluir: na entrega, o código de 4 dígitos do cliente (o dono pode concluir sem ele);
    * com bebida alcoólica, documento conferido. Pagamento na entrega fica registrado como recebido.
    */
-  async deliver(id: string, input: StoreDeliverInput, actor: Actor, { courierId, userId }: { courierId?: string; userId?: string } = {}) {
+  async deliver(id: string, input: StoreDeliverInput, actor: Actor, opts: { courierId?: string; userId?: string; canSkipCode?: boolean } = {}) {
+    const { courierId, userId } = opts;
     const order = await this.prisma.storeOrder.findUnique({ where: { id } });
     if (!order || (courierId && order.courierId !== courierId)) throw new NotFoundException('Pedido não encontrado.');
     const from: StoreOrderStatus[] = order.fulfillment === 'PICKUP' ? ['READY', 'ACCEPTED'] : ['OUT_FOR_DELIVERY'];
     if (!from.includes(order.status)) {
       throw new BadRequestException(order.fulfillment === 'PICKUP' ? 'Separe o pedido antes de entregar no balcão.' : 'O pedido ainda não saiu para entrega.');
     }
-    const skipCode = actor === 'STORE' && input.skipCode;
+    const skipCode = actor === 'STORE' && input.skipCode && Boolean(opts?.canSkipCode);
     if (order.fulfillment === 'DELIVERY' && !skipCode && input.code !== order.deliveryCode) {
       throw new BadRequestException('Código de entrega não confere. Peça ao cliente o código de 4 números que aparece no app dele.');
     }
@@ -699,15 +706,18 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
   private async onPayment(storeOrderId: string, payment: Payment) {
     const order = await this.prisma.storeOrder.findUnique({ where: { id: storeOrderId } });
     if (!order) return;
-    if (['PAID', 'PARTIALLY_REFUNDED'].includes(payment.status) && order.status === 'AWAITING_PAYMENT') {
+    if (payment.status === 'PAID' && order.status === 'AWAITING_PAYMENT') {
       const now = new Date();
       const moved = await this.prisma.storeOrder.updateMany({ where: { id: storeOrderId, status: 'AWAITING_PAYMENT' }, data: { status: 'PLACED', placedAt: now, paidAt: now } });
       if (moved.count) {
         await this.event(storeOrderId, 'PLACED', `Pagamento confirmado (${payment.method === 'PIX' ? 'Pix' : 'cartão'}) · pedido recebido`, 'SYSTEM');
         this.notifier.notify('PLACED', storeOrderId);
+        return;
       }
-      return;
+      // Outro pagamento chegou junto e já confirmou o pedido: este cai na regra de pagamento repetido abaixo
+      return this.onLatePayment(storeOrderId, payment);
     }
+    if (payment.status === 'PAID' && order.status !== 'CANCELLED') return this.onLatePayment(storeOrderId, payment);
     // Pago depois de cancelado (Pix pago no último segundo): devolve o dinheiro
     if (['PAID', 'PARTIALLY_REFUNDED'].includes(payment.status) && order.status === 'CANCELLED') {
       const message = await this.payments.refundOrder(storeOrderId, `Conveniência ${order.code}: pago depois do cancelamento`, null);
@@ -723,6 +733,56 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
     }
     if (payment.status === 'REFUNDED' || payment.status === 'PARTIALLY_REFUNDED') {
       await this.event(storeOrderId, null, `Estorno de ${money(payment.refundedCents)} confirmado pelo Pagar.me`, 'SYSTEM');
+    }
+  }
+
+  /**
+   * Pagamento online confirmado com o pedido já em andamento: o cliente pode ter pago duas vezes.
+   * - Mais de um pagamento online confirmado: fica um só e os outros voltam ao cliente. Fica o que confirmou o
+   *   pedido (mesmo meio do pedido) ou, sem isso, o primeiro pago. A escolha não depende da ordem em que os
+   *   avisos chegam, então dois avisos ao mesmo tempo chegam à mesma conta e não devolvem os dois.
+   * - Pedido já entregue e cobrado na entrega: devolve este.
+   * - Trocou para pagar na entrega mas pagou o Pix antigo: o pedido passa a constar como pago, e o entregador não cobra.
+   */
+  private async onLatePayment(storeOrderId: string, payment: Payment) {
+    const order = await this.prisma.storeOrder.findUnique({ where: { id: storeOrderId } });
+    if (!order || order.status === 'CANCELLED') return;
+    if (order.status === 'DELIVERED' && !isOnlineStorePayment(order.paymentMethod)) {
+      await this.refundRepeated(order, payment);
+      return;
+    }
+    const paid = await this.prisma.payment.findMany({
+      where: { provider: 'PAGARME', status: { in: ['PAID', 'PARTIALLY_REFUNDED'] }, order: { storeOrderId } },
+      select: { id: true, method: true, paidAt: true },
+    });
+    const sorted = paid.sort((x, y) => (x.paidAt?.getTime() ?? 0) - (y.paidAt?.getTime() ?? 0) || x.id.localeCompare(y.id));
+    const confirmedWith = order.paidAt && isOnlineStorePayment(order.paymentMethod) ? (order.paymentMethod === 'PIX_ONLINE' ? 'PIX' : 'CREDIT_CARD') : null;
+    const keeper = sorted.find((p) => p.method === confirmedWith) ?? sorted[0];
+    if (!keeper) return;
+    for (const extra of sorted) if (extra.id !== keeper.id) await this.refundRepeated(order, extra);
+    if (order.paidAt) return;
+    const method = keeper.method === 'PIX' ? 'PIX_ONLINE' : 'CARD_ONLINE';
+    const moved = await this.prisma.storeOrder.updateMany({
+      where: { id: storeOrderId, paidAt: null, status: { notIn: ['DELIVERED', 'CANCELLED'] } },
+      data: { paidAt: keeper.paidAt ?? new Date(), paymentMethod: method, changeForCents: null },
+    });
+    if (moved.count) {
+      await this.event(storeOrderId, null, `${keeper.method === 'PIX' ? 'Pix' : 'Cartão'} pago pelo app depois da troca: o pedido já está pago, não cobre na entrega`, 'SYSTEM');
+    }
+  }
+
+  /** Devolve um pagamento repetido (um de cada vez: dois avisos juntos não pedem o mesmo estorno duas vezes) */
+  private async refundRepeated(order: { id: string; code: string }, payment: { id: string; method: string }) {
+    if (this.refunding.has(payment.id)) return;
+    this.refunding.add(payment.id);
+    try {
+      await this.pagarme.refund(payment.id, { reason: `Conveniência ${order.code}: pagamento repetido` }, null);
+      await this.event(order.id, null, `Pagamento repetido (${payment.method === 'PIX' ? 'Pix' : 'cartão'}) devolvido ao cliente`, 'SYSTEM');
+    } catch (error) {
+      this.logger.error(`Pedido ${order.code}: pagamento repetido ${payment.id} não foi estornado: ${(error as Error).message}`);
+      await this.event(order.id, null, 'Cliente pagou duas vezes: faça o estorno em Financeiro > Pagamentos online', 'SYSTEM');
+    } finally {
+      this.refunding.delete(payment.id);
     }
   }
 
@@ -817,7 +877,7 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
       couponCode: o.couponCode,
       notes: o.notes,
       hasAgeRestricted: o.hasAgeRestricted,
-      deliveryCode: o.deliveryCode,
+      // O código de entrega fica só com o cliente: a equipe pede na hora (gerente ou dono pode concluir sem ele)
       etaMinMinutes: o.etaMinMinutes,
       etaMaxMinutes: o.etaMaxMinutes,
       courier: o.courier ? { id: o.courier.id, name: o.courier.name, phone: o.courier.phone } : null,

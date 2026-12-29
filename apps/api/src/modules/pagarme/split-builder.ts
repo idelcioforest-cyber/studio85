@@ -46,3 +46,58 @@ export function customerFeeKept(p: { amountCents: number; refundedCents: number;
 export function platformShareCents(amountCents: number, platformFeePercent: number): number {
   return Math.floor((amountCents * platformFeePercent) / 100);
 }
+
+/** Gravado no pagamento do modo temporário: caiu inteiro na conta da plataforma, sem divisão no Pagar.me */
+export const ON_PLATFORM_ACCOUNT_PERCENT = 100;
+
+export interface ShareRates {
+  /** Comissão combinada da plataforma, em % */
+  commissionPercent: number;
+  /** Taxa do Pix no contrato com o Pagar.me, em % (sai da estética automotiva) */
+  pixCostPercent: number;
+}
+
+export interface PaymentShares {
+  netCents: number;
+  commissionPercent: number;
+  commissionCents: number;
+  /** Taxa do cartão paga pelo cliente: o Pagar.me desconta, não chega à estética automotiva */
+  customerFeeCents: number;
+  /** Taxa do Pix (estimada com a taxa do contrato): o Pagar.me não devolve no estorno */
+  pixFeeCents: number;
+  /** Contestação no cartão (chargeback): o banco tomou de volta o que ficou pago; sai da estética automotiva */
+  chargebackCents: number;
+  /** O que sobra para a estética automotiva */
+  washerCents: number;
+  /** Caiu inteiro na conta da plataforma (modo temporário): a parte da estética automotiva é repassada */
+  onPlatformAccount: boolean;
+}
+
+/**
+ * Como um pagamento recebido se divide hoje. Todo custo e risco fica com a estética automotiva:
+ * ela paga a taxa do Pix e o arredondamento; a plataforma fica só com a comissão sobre o que ficou pago.
+ * No modo temporário a comissão continua a combinada (não os 100% gravados) e o resto é repassado.
+ */
+export function paymentShares(
+  p: { status?: string; method: string; amountCents: number; refundedCents: number; platformFeePercent: number | null; customerFeeCents: number },
+  rates: ShareRates,
+): PaymentShares {
+  const netCents = p.amountCents - p.refundedCents;
+  const onPlatformAccount = p.platformFeePercent === ON_PLATFORM_ACCOUNT_PERCENT;
+  const commissionPercent = onPlatformAccount ? rates.commissionPercent : (p.platformFeePercent ?? 0);
+  const commissionCents = platformShareCents(netCents, commissionPercent);
+  const customerFeeCents = customerFeeKept(p);
+  const pixBp = Math.round(rates.pixCostPercent * 100);
+  const pixFeeCents = p.method === 'PIX' && p.amountCents > 0 ? Math.round((p.amountCents * pixBp) / 10_000) : 0;
+  const chargebackCents = p.status === 'DISPUTED' ? netCents : 0;
+  return {
+    netCents,
+    commissionPercent,
+    commissionCents,
+    customerFeeCents,
+    pixFeeCents,
+    chargebackCents,
+    washerCents: netCents - commissionCents - customerFeeCents - pixFeeCents - chargebackCents,
+    onPlatformAccount,
+  };
+}

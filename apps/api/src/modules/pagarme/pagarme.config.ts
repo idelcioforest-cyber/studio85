@@ -50,6 +50,14 @@ export const pagarmeConfig = {
     const known = firstInvalid === -1 ? percents : percents.slice(0, firstInvalid);
     return normalizeOnlineFees({ cardPercentBp: known.map((v) => Math.round(v * 100)) });
   },
+  /**
+   * Taxa do Pix no contrato com o Pagar.me, em %. O cliente não paga: sai da parte da estética automotiva.
+   * 1,19% sem valor fixo, conferido em 863 Pix recebidos na conta (29/12/2026). Só entra nas contas do painel.
+   */
+  get pixCostPercent(): number {
+    const value = Number(process.env.PAGARME_PIX_COST_PERCENT || '1.19');
+    return Number.isFinite(value) && value >= 0 && value <= 10 ? value : 1.19;
+  },
   /** Basta a chave secreta para cadastrar e consultar o recebedor do lava-jato */
   get apiReady(): boolean {
     return Boolean(this.secretKey);

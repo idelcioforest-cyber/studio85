@@ -73,7 +73,8 @@ async function bootstrap() {
       if (!origin || allowedOrigins.includes(origin)) {
         callback(null, true);
       } else {
-        callback(new Error(`Origem CORS não autorizada: ${origin}`));
+        // Origem de fora: o navegador bloqueia a leitura da resposta (sem virar erro 500 no servidor)
+        callback(null, false);
       }
     },
     credentials: true,

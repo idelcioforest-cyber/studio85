@@ -1,3 +1,4 @@
+import { Payment } from '@prisma/client';
 import { Test, TestingModule } from '@nestjs/testing';
 import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import * as crypto from 'crypto';
@@ -53,6 +54,9 @@ describe('Conveniência (pedido, estoque, cupom, idade e entrega)', () => {
     deliveryBeyondFeeCents: number;
     deliveryMaxKm: number | null;
   } | null = null;
+  type PaymentListener = (payment: Payment, storeOrderId: string | null) => Promise<void>;
+  let paymentListener: PaymentListener = async () => undefined;
+  const refundSpy = jest.fn(async () => ({ success: true }));
   // Mapa simulado: a distância de rua é a que o teste quiser
   let routeKm = 2;
   const fakeGeo = {
@@ -71,7 +75,8 @@ describe('Conveniência (pedido, estoque, cupom, idade e entrega)', () => {
         // Pagamento pelo app e WhatsApp ficam de fora (só pagamento na entrega no teste)
         { provide: StorePaymentsService, useValue: { onlineAvailable: async () => false, payerOf: async () => null, refundOrder: async () => null, latestFor: async () => null } },
         { provide: StoreNotifyService, useValue: { notify: () => undefined } },
-        { provide: PagarmePaymentsService, useValue: { onPaymentChange: () => undefined } },
+        // Guarda o aviso de pagamento para o teste simular o Pagar.me confirmando
+        { provide: PagarmePaymentsService, useValue: { onPaymentChange: (fn: PaymentListener) => (paymentListener = fn), refund: refundSpy } },
         { provide: StoreGeoService, useValue: fakeGeo },
         // O caixa tem teste próprio (só existe um aberto por vez no banco)
         { provide: StoreRegisterService, useValue: { recordAppOrder: async () => true } },
@@ -79,6 +84,8 @@ describe('Conveniência (pedido, estoque, cupom, idade e entrega)', () => {
     }).compile();
     prisma = module.get(PrismaService);
     orders = module.get(StoreOrdersService);
+    // Liga o aviso de pagamento (o módulo não é iniciado inteiro no teste)
+    orders.onModuleInit();
     const config = module.get(StoreConfigService);
 
     // Loja aberta o dia todo durante o teste (a configuração original volta no fim)
@@ -125,7 +132,11 @@ describe('Conveniência (pedido, estoque, cupom, idade e entrega)', () => {
 
   afterAll(async () => {
     const mine = await prisma.storeOrder.findMany({ where: { userId: ids.user }, select: { id: true } });
+    const payOrders = await prisma.order.findMany({ where: { storeOrderId: { in: mine.map((o) => o.id) } }, select: { id: true } });
+    await prisma.payment.deleteMany({ where: { orderId: { in: payOrders.map((o) => o.id) } } });
+    await prisma.order.deleteMany({ where: { id: { in: payOrders.map((o) => o.id) } } });
     await prisma.storeOrder.deleteMany({ where: { id: { in: mine.map((o) => o.id) } } });
+    orders.onModuleDestroy();
     await prisma.storeProduct.deleteMany({ where: { categoryId: ids.category } });
     await prisma.storeCategory.deleteMany({ where: { id: ids.category } });
     await prisma.storeCourier.deleteMany({ where: { id: ids.courier } });
@@ -269,5 +280,62 @@ describe('Conveniência (pedido, estoque, cupom, idade e entrega)', () => {
     expect(on.product.isActive).toBe(true);
     const after = await catalog.publicCatalog();
     expect(after.categories.flatMap((c) => c.products).map((p) => p.id)).toContain(draft.id);
+  });
+
+  /** Simula o Pagar.me confirmando um pagamento online de um pedido da conveniência */
+  const paidOnline = async (storeOrderId: string, totalCents: number, minutesAgo = 0) => {
+    const order =
+      (await prisma.order.findUnique({ where: { storeOrderId } })) ??
+      (await prisma.order.create({ data: { storeOrderId, userId: ids.user, subtotalCents: totalCents, totalCents, status: 'PENDING' } }));
+    const payment = await prisma.payment.create({
+      data: { orderId: order.id, provider: 'PAGARME', method: 'PIX', amountCents: totalCents, status: 'PAID', paidAt: new Date(Date.now() - minutesAgo * 60_000), platformFeePercent: 5 },
+    });
+    await paymentListener(payment, storeOrderId);
+    return payment;
+  };
+
+  it('8. Trocou para dinheiro e pagou o Pix antigo: o pedido fica pago e o entregador não cobra; pagou de novo, devolve', async () => {
+    const { order } = await orders.create(ids.user, { ...base(), items: [{ productId: ids.beer, quantity: 1 }], paymentMethod: 'CASH', changeForCents: 5000, ageConfirmed: true, birthDate: '1990-01-01' });
+    expect(order.status).toBe('PLACED');
+    await paidOnline(order.id, order.totalCents, 1);
+    const after = await prisma.storeOrder.findUniqueOrThrow({ where: { id: order.id } });
+    expect(after).toMatchObject({ paymentMethod: 'PIX_ONLINE', changeForCents: null });
+    expect(after.paidAt).not.toBeNull();
+    expect(refundSpy).not.toHaveBeenCalled();
+
+    // Segundo pagamento do mesmo pedido: devolvido sozinho
+    const second = await paidOnline(order.id, order.totalCents);
+    expect(refundSpy).toHaveBeenCalledWith(second.id, expect.objectContaining({ reason: expect.stringContaining('pagamento repetido') }), null);
+    refundSpy.mockClear();
+  });
+
+  it('8b. Pix pago antes, mas avisado depois do cartão que já confirmou o pedido: o Pix volta ao cliente', async () => {
+    const { order } = await orders.create(ids.user, { ...base(), items: [{ productId: ids.beer, quantity: 1 }], paymentMethod: 'CASH', ageConfirmed: true, birthDate: '1990-01-01' });
+    // Pedido pago no cartão pelo app, já confirmado (como faz o aviso do Pagar.me)
+    await prisma.storeOrder.update({ where: { id: order.id }, data: { status: 'PLACED', paidAt: new Date(), paymentMethod: 'CARD_ONLINE', changeForCents: null } });
+    const payOrder = await prisma.order.create({ data: { storeOrderId: order.id, userId: ids.user, subtotalCents: order.totalCents, totalCents: order.totalCents } });
+    const card = await prisma.payment.create({ data: { orderId: payOrder.id, provider: 'PAGARME', method: 'CREDIT_CARD', amountCents: order.totalCents, status: 'PAID', paidAt: new Date(), platformFeePercent: 5 } });
+    // O Pix foi pago 3 minutos antes, mas o aviso só chegou agora
+    const pix = await paidOnline(order.id, order.totalCents, 3);
+    expect(refundSpy).toHaveBeenCalledTimes(1);
+    expect(refundSpy).toHaveBeenCalledWith(pix.id, expect.anything(), null);
+    expect(refundSpy).not.toHaveBeenCalledWith(card.id, expect.anything(), null);
+    refundSpy.mockClear();
+  });
+
+  it('9. Entrega sem o código do cliente: só gerente ou dono pode concluir pela loja', async () => {
+    const { order } = await orders.create(ids.user, { ...base(), items: [{ productId: ids.beer, quantity: 1 }], paymentMethod: 'CASH', ageConfirmed: true, birthDate: '1990-01-01' });
+    await orders.accept(order.id);
+    await orders.dispatch(order.id, ids.courier);
+    await expect(orders.deliver(order.id, { skipCode: true, documentChecked: true }, 'STORE', { canSkipCode: false })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(orders.deliver(order.id, { skipCode: true, documentChecked: true }, 'COURIER', { courierId: ids.courier, canSkipCode: true })).rejects.toBeInstanceOf(BadRequestException);
+    await orders.deliver(order.id, { skipCode: true, documentChecked: true }, 'STORE', { canSkipCode: true });
+    expect((await prisma.storeOrder.findUniqueOrThrow({ where: { id: order.id } })).status).toBe('DELIVERED');
+  });
+
+  it('10. Mesmo produto em duas linhas da sacola: soma para conferir o estoque', async () => {
+    const stock = await stockOf(ids.beer);
+    const quote = await orders.quote(ids.user, { ...base(), items: [{ productId: ids.beer, quantity: stock }, { productId: ids.beer, quantity: 1 }] });
+    expect(quote.issues.length).toBeGreaterThan(0);
   });
 });

@@ -1,7 +1,8 @@
 import { Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, UnauthorizedException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { timingSafeEqual } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
-import { PagarmeClient } from './pagarme.client';
+import { PagarmeClient, PagarmeError } from './pagarme.client';
 import { pagarmeConfig } from './pagarme.config';
 import { PagarmePaymentsService } from './pagarme-payments.service';
 import { PagarmeRecipientService } from './pagarme-recipient.service';
@@ -88,9 +89,11 @@ export class PagarmeWebhookService implements OnModuleInit, OnModuleDestroy {
         data: { eventId, type, resourceId: this.resourceId(type, body.data), payloadJson: JSON.stringify(body).slice(0, 500_000) },
         select: { id: true },
       });
-    } catch {
+    } catch (error) {
       // Mesma entrega chegando em paralelo: o unique de event_id garante uma só
-      return { received: true, status: 'duplicate' };
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') return { received: true, status: 'duplicate' };
+      // Banco fora do ar: responde erro para o Pagar.me mandar de novo, em vez de perder o aviso
+      throw error;
     }
     setImmediate(() => this.process(stored.id).catch(() => undefined));
     return { received: true, status: 'stored' };
@@ -105,9 +108,15 @@ export class PagarmeWebhookService implements OnModuleInit, OnModuleDestroy {
       await this.prisma.pagarmeWebhookEvent.update({ where: { id }, data: { attempts, processedAt: new Date(), error: null } });
     } catch (error) {
       const message = (error as Error).message || 'Erro desconhecido';
-      await this.prisma.pagarmeWebhookEvent.update({ where: { id }, data: { attempts, error: message.slice(0, 5000) } });
+      // O recurso não existe no Pagar.me (aviso forjado ou de outra conta): não adianta tentar de novo, nem pela
+      // varredura de 5 em 5 minutos (que só pega quem ainda tem tentativa sobrando)
+      const gone = error instanceof PagarmeError && error.status === 404;
+      await this.prisma.pagarmeWebhookEvent.update({
+        where: { id },
+        data: { attempts: gone ? Math.max(attempts, MAX_ATTEMPTS) : attempts, error: message.slice(0, 5000) },
+      });
       this.logger.warn(`Webhook ${event.type} (${event.eventId}) falhou na tentativa ${attempts}: ${message}`);
-      if (attempts < MAX_ATTEMPTS) {
+      if (attempts < MAX_ATTEMPTS && !gone) {
         const delay = 30_000 * 2 ** (attempts - 1); // 30s, 1min, 2min, 4min
         setTimeout(() => this.process(id).catch(() => undefined), delay).unref();
       }

@@ -130,4 +130,24 @@ describe('AuthService (Integration with DB)', () => {
     expect(me.email).toBe(testEmail);
     expect(me.roles[0].role.name).toBe(UserRole.CLIENT);
   });
+
+  it('7. Senha errada 10 vezes no mesmo e-mail: bloqueia por 15 minutos, sem travar as outras contas', async () => {
+    const email = `test.user.lock.${Date.now()}@autowash.local`;
+    for (let i = 0; i < 10; i++) {
+      await expect(authService.login({ email, password: 'Errada@1234' })).rejects.toThrow('Credenciais inválidas');
+    }
+    await expect(authService.login({ email, password: 'Errada@1234' })).rejects.toMatchObject({ status: 429 });
+    // Quem tenta de outro endereço não fica travado por causa do primeiro (ninguém trava a conta do outro só com o e-mail)
+    await expect(authService.login({ email, password: 'Errada@1234' }, '203.0.113.9')).rejects.toThrow('Credenciais inválidas');
+    // Outra conta segue entrando normalmente
+    const ok = await authService.login({ email: testEmail, password: 'SenhaForte@2026' });
+    expect(ok.success).toBe(true);
+  });
+
+  it('8. Completar cadastro só no primeiro acesso: depois não troca senha nem CPF sem a senha atual', async () => {
+    const user = await prisma.user.findUniqueOrThrow({ where: { email: testEmail } });
+    await expect(
+      authService.completeProfile(user.id, { cpf: testCPF, newPassword: 'OutraSenha@2026' } as never),
+    ).rejects.toThrow('Seu cadastro já está completo.');
+  });
 });

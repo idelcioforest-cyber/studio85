@@ -29,7 +29,6 @@ export interface AdminStoreOrder {
   couponCode: string | null;
   notes: string | null;
   hasAgeRestricted: boolean;
-  deliveryCode: string;
   etaMinMinutes: number;
   etaMaxMinutes: number;
   courier: { id: string; name: string; phone: string | null } | null;
