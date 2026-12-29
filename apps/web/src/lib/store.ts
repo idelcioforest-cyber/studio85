@@ -117,6 +117,8 @@ export interface StoreQuote {
   etaMaxMinutes: number;
   hasAgeRestricted: boolean;
   needsBirthDate: boolean;
+  needsCpf: boolean;
+  needsPhone: boolean;
   paymentMethods: StorePaymentMethod[];
   issues: { code: string; message: string }[];
   canOrder: boolean;

@@ -28,6 +28,7 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { PagarmePaymentsService } from '../pagarme/pagarme-payments.service';
 import { zonedTimeToUtc, toZonedDateString } from '../../common/utils/timezone.util';
+import { encryptSensitiveData, generateLookupHash } from '../../common/utils/crypto.util';
 import { StoreConfigService } from './store-config.service';
 import { StoreCatalogService } from './store-catalog.service';
 import { StorePaymentsService } from './store-payments.service';
@@ -71,6 +72,8 @@ export interface QuoteLine {
   issue: 'UNAVAILABLE' | 'SOLD_OUT' | 'REDUCED' | null;
 }
 
+// Mesma regra do pagamento pelo app (StorePaymentsService.payerOf): DDD + número, com ou sem 55
+const hasValidPhone = (phone?: string | null) => (phone || '').replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '').length >= 10;
 const money = (cents: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(cents / 100);
 
 /**
@@ -225,7 +228,8 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
     ];
 
     const hasAgeRestricted = valid.some((l) => l.isAgeRestricted);
-    const needsBirthDate = hasAgeRestricted && !(await this.prisma.user.findUnique({ where: { id: userId }, select: { birthDate: true } }))?.birthDate;
+    const profile = await this.prisma.user.findUnique({ where: { id: userId }, select: { birthDate: true, cpfEncrypted: true, phone: true } });
+    const needsBirthDate = hasAgeRestricted && !profile?.birthDate;
     return {
       lines,
       subtotalCents,
@@ -245,6 +249,9 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
       hasAgeRestricted,
       // Bebida alcoólica sem data de nascimento no cadastro: a sacola pede a data
       needsBirthDate,
+      // Pix e cartão pelo app exigem CPF e celular: a sacola pede só o que falta no cadastro
+      needsCpf: !profile?.cpfEncrypted,
+      needsPhone: !hasValidPhone(profile?.phone),
       paymentMethods,
       issues,
       canOrder: issues.filter((i) => i.code !== 'ITEMS_CHANGED').length === 0 && valid.length > 0,
@@ -281,7 +288,7 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
   // ---------------------------------------------------------------- criação
 
   async create(userId: string, input: CreateStoreOrderInput) {
-    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { name: true, phone: true, birthDate: true } });
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { name: true, email: true, phone: true, birthDate: true, cpfEncrypted: true } });
     if (!user) throw new NotFoundException('Conta não encontrada.');
     const quote = await this.quote(userId, input);
     const blocking = quote.issues.find((i) => i.code !== 'ITEMS_CHANGED');
@@ -289,8 +296,23 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
     if (quote.lines.some((l) => l.issue)) throw new ConflictException('Alguns itens acabaram ou mudaram de quantidade. Confira a sacola antes de confirmar.');
     if (input.couponCode && !quote.coupon?.valid) throw new BadRequestException(quote.coupon?.message ?? 'Cupom inválido.');
     if (!quote.paymentMethods.includes(input.paymentMethod)) throw new BadRequestException('Essa forma de pagamento não está disponível agora.');
-    if (isOnlineStorePayment(input.paymentMethod) && !(await this.payments.payerOf(userId))) {
-      throw new BadRequestException('Para pagar pelo app, complete seu cadastro com CPF e celular (ou pague na entrega).');
+    // Pagamento pelo app: completa só o que falta. CPF já cadastrado nunca é trocado por aqui.
+    const missing: { cpfEncrypted?: string; cpfLookupHash?: string; phone?: string } = {};
+    if (isOnlineStorePayment(input.paymentMethod)) {
+      if (!user.email) throw new BadRequestException('Para pagar pelo app, sua conta precisa ter um e-mail.');
+      if (!user.cpfEncrypted) {
+        if (!input.cpf) throw new BadRequestException('Informe seu CPF para pagar pelo app.');
+        const cpfLookupHash = generateLookupHash(input.cpf);
+        if (await this.prisma.user.findFirst({ where: { cpfLookupHash, NOT: { id: userId } }, select: { id: true } })) {
+          throw new ConflictException('Este CPF já está cadastrado em outra conta. Entre nela ou fale com o Studio 85.');
+        }
+        missing.cpfEncrypted = encryptSensitiveData(input.cpf);
+        missing.cpfLookupHash = cpfLookupHash;
+      }
+      if (!hasValidPhone(user.phone)) {
+        if (!input.phone) throw new BadRequestException('Informe seu celular com DDD para pagar pelo app.');
+        missing.phone = input.phone;
+      }
     }
     if (input.paymentMethod === 'CASH' && input.changeForCents != null && input.changeForCents > 0 && input.changeForCents < quote.totalCents) {
       throw new BadRequestException(`O troco precisa ser para um valor acima de ${money(quote.totalCents)}.`);
@@ -332,7 +354,7 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
             paymentMethod: input.paymentMethod,
             changeForCents: input.paymentMethod === 'CASH' && input.changeForCents ? input.changeForCents : null,
             customerName: user.name,
-            customerPhone: user.phone,
+            customerPhone: missing.phone ?? user.phone,
             addressJson: address
               ? JSON.stringify({
                   label: address.label,
@@ -389,6 +411,7 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
           if (!p.track_stock) continue;
           await this.catalog.move(tx, line.productId, { type: 'SALE', delta: -line.quantity, orderId: created.id, reason: `Pedido ${created.code}` });
         }
+        if (Object.keys(missing).length > 0) await tx.user.update({ where: { id: userId }, data: missing });
         if (quote.hasAgeRestricted && !user.birthDate && birthDate) {
           await tx.user.update({ where: { id: userId }, data: { birthDate } });
         }

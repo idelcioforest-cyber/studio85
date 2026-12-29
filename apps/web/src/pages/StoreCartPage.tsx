@@ -18,7 +18,7 @@ import {
   Clock,
   Sparkles,
 } from 'lucide-react';
-import { StoreFulfillment, StorePaymentMethod, storePaymentLabels } from '@autowash/shared';
+import { StoreFulfillment, StorePaymentMethod, isValidCPF, storePaymentLabels } from '@autowash/shared';
 import { api } from '../lib/api';
 import { formatPrice, shopDateISO } from '../lib/format';
 import { useAuth } from '../context/AuthContext';
@@ -75,6 +75,8 @@ export default function StoreCartPage() {
   const [notes, setNotes] = useState('');
   const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [birthDate, setBirthDate] = useState('');
+  const [cpf, setCpf] = useState('');
+  const [phone, setPhone] = useState('');
 
   useEffect(() => {
     if (info && !info.deliveryEnabled && info.pickupEnabled) setFulfillment('PICKUP');
@@ -107,6 +109,14 @@ export default function StoreCartPage() {
     return pool.filter((p) => !inCart.has(p.id) && !p.soldOut && ['gelo-carvao', 'petiscos', 'aguas-energeticos', 'utilidades'].includes(p.categorySlug)).slice(0, 8);
   }, [catalog, byId, products, cart]);
 
+  // Pix e cartão pelo app precisam de CPF e celular: pede aqui só o que falta no cadastro
+  const payingOnline = payment === 'PIX_ONLINE' || payment === 'CARD_ONLINE';
+  const askCpf = payingOnline && Boolean(quote?.needsCpf);
+  const askPhone = payingOnline && Boolean(quote?.needsPhone);
+  const phoneDigits = phone.replace(/\D/g, '').replace(/^0+/, '');
+  const cpfOk = isValidCPF(cpf);
+  const phoneOk = /^[1-9]\d{9,10}$/.test(phoneDigits);
+
   const changeCents = Math.round(Number(changeFor.replace(/\./g, '').replace(',', '.')) * 100) || 0;
   const placeOrder = useMutation({
     mutationFn: () =>
@@ -119,6 +129,8 @@ export default function StoreCartPage() {
           notes: notes.trim() || null,
           ageConfirmed: quote?.hasAgeRestricted ? ageConfirmed : undefined,
           birthDate: quote?.needsBirthDate ? birthDate || null : undefined,
+          cpf: askCpf ? cpf : undefined,
+          phone: askPhone ? phoneDigits : undefined,
         },
       }),
     onSuccess: ({ order }) => {
@@ -159,7 +171,8 @@ export default function StoreCartPage() {
     .filter((v) => v > total)
     .sort((a, b) => a - b)
     .slice(0, 4);
-  const canPlace = Boolean(quote?.canOrder && payment && ageOk && changeOk && !itemsChanged && !placeOrder.isPending);
+  const payerOk = (!askCpf || cpfOk) && (!askPhone || phoneOk);
+  const canPlace = Boolean(quote?.canOrder && payment && ageOk && payerOk && changeOk && !itemsChanged && !placeOrder.isPending);
   const selectedAddress = addresses.find((a) => a.id === addressId) ?? null;
 
   return (
@@ -481,6 +494,52 @@ export default function StoreCartPage() {
                     {needsChange === false && <p className="text-xs text-ink-muted">Combinado: separe {formatPrice(total)} para pagar ao receber.</p>}
                   </fieldset>
                 )}
+                {(askCpf || askPhone) && (
+                  <div className="space-y-3 rounded-xl bg-subtle p-3">
+                    <p className="text-sm font-bold text-ink">Seus dados para o pagamento</p>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      {askCpf && (
+                        <div>
+                          <label htmlFor="payer-cpf" className="label">
+                            CPF
+                          </label>
+                          <input
+                            id="payer-cpf"
+                            inputMode="numeric"
+                            maxLength={14}
+                            value={cpf}
+                            onChange={(e) => setCpf(e.target.value)}
+                            placeholder="000.000.000-00"
+                            className="field"
+                            aria-invalid={cpf.replace(/\D/g, '').length >= 11 && !cpfOk}
+                            aria-describedby="payer-cpf-error"
+                          />
+                          <p id="payer-cpf-error" className="mt-1 text-xs font-medium text-danger" aria-live="polite">
+                            {cpf.replace(/\D/g, '').length >= 11 && !cpfOk ? 'CPF inválido. Confira os números.' : ''}
+                          </p>
+                        </div>
+                      )}
+                      {askPhone && (
+                        <div>
+                          <label htmlFor="payer-phone" className="label">
+                            Celular com DDD
+                          </label>
+                          <input
+                            id="payer-phone"
+                            type="tel"
+                            autoComplete="tel-national"
+                            maxLength={16}
+                            value={phone}
+                            onChange={(e) => setPhone(e.target.value)}
+                            placeholder="(51) 99999-9999"
+                            className="field"
+                          />
+                        </div>
+                      )}
+                    </div>
+                    <p className="text-xs text-ink-muted">Exigido para pagar pelo app. Fica salvo na sua conta para as próximas compras.</p>
+                  </div>
+                )}
                 {quote && quote.paymentMethods.length === 0 && <p className="text-sm text-danger">Nenhuma forma de pagamento disponível agora.</p>}
               </section>
 
@@ -631,6 +690,7 @@ export default function StoreCartPage() {
                     : `Fazer pedido${quote ? ` · ${formatPrice(quote.totalCents)}` : ''}`}
               </button>
               {!payment && quote?.canOrder && <p className="text-center text-xs text-ink-muted">Escolha a forma de pagamento.</p>}
+              {!payerOk && <p className="text-center text-xs text-ink-muted">Preencha {askCpf && askPhone ? 'CPF e celular' : askCpf ? 'o CPF' : 'o celular'} em Pagamento para continuar.</p>}
               {payment === 'CASH' && needsChange === null && <p className="text-center text-xs text-ink-muted">Diga se precisa de troco.</p>}
               {quote?.hasAgeRestricted && !ageOk && payment && <p className="text-center text-xs text-ink-muted">Confirme a maioridade para continuar.</p>}
             </>

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { RegisterSchema } from './auth';
 import { STORE_COUNTER_PAYMENTS, STORE_FULFILLMENTS, STORE_PAYMENT_METHODS } from '../utils/store';
 
 const TIME_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -45,6 +46,9 @@ export const CreateStoreOrderSchema = StoreQuoteSchema.extend({
   // Bebida alcoólica: declaração de maioridade e data de nascimento (se ainda não estiver no cadastro)
   ageConfirmed: z.boolean().optional(),
   birthDate: z.string().regex(DATE_REGEX, 'Data de nascimento inválida').optional().nullable(),
+  // Pagamento pelo app: CPF e celular que ainda faltam no cadastro, pedidos na própria sacola
+  cpf: RegisterSchema.shape.cpf.optional().nullable(),
+  phone: RegisterSchema.shape.phone.optional().nullable(),
 });
 export type CreateStoreOrderInput = z.infer<typeof CreateStoreOrderSchema>;
 
