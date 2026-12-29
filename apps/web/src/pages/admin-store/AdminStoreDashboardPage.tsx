@@ -25,6 +25,16 @@ interface Kpis {
   ratings: number;
 }
 
+interface Visits {
+  visits: number;
+  storeViews: number;
+  storeAdds: number;
+  storeOrders: number;
+  washViews: number;
+  bookingOpen: number;
+  bookingDone: number;
+}
+
 interface Dashboard {
   period: Period;
   from: string;
@@ -33,6 +43,7 @@ interface Dashboard {
   previousTo: string;
   kpis: Kpis;
   previous: Kpis;
+  visits: { current: Visits; previous: Visits };
   series: { day: string; revenue: number; orders: number }[];
   byHour: { hour: number; revenue: number; orders: number }[];
   heat: number[][];
@@ -57,6 +68,7 @@ const PERIODS: [Period, string][] = [
 const DAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const shortMoney = (cents: number) => (cents >= 100_000 ? `R$ ${(cents / 100_000).toFixed(1).replace('.', ',')} mil` : formatPrice(cents));
 const dayLabel = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+const people = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /**
  * Painel de vendas da conveniência (separado da lavagem): o que está acontecendo agora, os números do período
@@ -155,6 +167,32 @@ export default function AdminStoreDashboardPage() {
             />
             <Kpi label="Cancelamentos" value={`${String(data.kpis.cancellationRate).replace('.', ',')}%`} now={data.kpis.cancellationRate} before={data.previous.cancellationRate} lowerIsBetter hint={`${data.kpis.cancelled} no período`} />
           </dl>
+
+          <section aria-labelledby="visitas-titulo" className="space-y-3">
+            <div>
+              <h2 id="visitas-titulo" className="text-sm font-bold text-ink">
+                Visitas
+              </h2>
+              <p className="text-xs text-ink-muted">Cada pessoa conta uma vez por dia. A conta por área começou em 29/12/2026.</p>
+            </div>
+            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <Kpi label="Visitas ao app" value={String(data.visits.current.visits)} now={data.visits.current.visits} before={data.visits.previous.visits} hint="pessoas que abriram o site ou o app" />
+              <Kpi
+                label="Viram a conveniência"
+                value={String(data.visits.current.storeViews)}
+                now={data.visits.current.storeViews}
+                before={data.visits.previous.storeViews}
+                hint={`${people(data.visits.current.storeAdds, 'pôs na sacola', 'puseram na sacola')} · ${people(data.visits.current.storeOrders, 'pediu', 'pediram')} pelo app`}
+              />
+              <Kpi
+                label="Viram a estética automotiva"
+                value={String(data.visits.current.washViews)}
+                now={data.visits.current.washViews}
+                before={data.visits.previous.washViews}
+                hint={`${people(data.visits.current.bookingOpen, 'abriu', 'abriram')} o agendamento · ${people(data.visits.current.bookingDone, 'agendou', 'agendaram')}`}
+              />
+            </dl>
+          </section>
 
           <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
             <ChartCard title={period === 'today' ? 'Vendas por hora (hoje)' : 'Vendas por dia'} subtitle="Faturamento dos pedidos recebidos (sem os cancelados)">

@@ -5,6 +5,8 @@ import { PrismaService } from '../src/prisma/prisma.service';
 import { RolesGuard } from '../src/common/guards/roles.guard';
 import { JwtStrategy } from '../src/modules/auth/jwt.strategy';
 import { PlatformService } from '../src/modules/platform/platform.service';
+import { StoreDashboardService } from '../src/modules/store/store-dashboard.service';
+import { StoreCatalogService } from '../src/modules/store/store-catalog.service';
 import { toZonedDateString } from '../src/common/utils/timezone.util';
 
 /**
@@ -16,7 +18,7 @@ describe('Super admin: acesso e indicadores', () => {
   const platform = new PlatformService(prisma);
   const tag = Date.now();
   const ids = { client: '', pending: '', staff: '' };
-  const sessions = [`s${tag}a000000000`, `s${tag}b000000000`];
+  const sessions = [`s${tag}a000000000`, `s${tag}b000000000`, `s${tag}c000000000`];
   const browser = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) AppleWebKit/605.1.15 Mobile/15E148';
 
   const contextFor = (roles: string[]) =>
@@ -175,5 +177,27 @@ describe('Super admin: acesso e indicadores', () => {
     } finally {
       await prisma.storeOrder.deleteMany({ where: { id: { in: created.map((o) => o.id) } } });
     }
+  });
+
+  it('6. O dono vê as visitas no painel de vendas, no período escolhido, sem dados da plataforma', async () => {
+    const dashboard = new StoreDashboardService(prisma, new StoreCatalogService(prisma));
+    const before = (await dashboard.summary({ period: 'today' })).visits;
+    for (const type of ['visit', 'store_view', 'store_add', 'wash_view', 'booking_open'] as const) {
+      await platform.recordEvent({ type, sessionId: sessions[2] }, browser);
+    }
+    await platform.recordEvent({ type: 'store_view', sessionId: sessions[2] }, browser); // a mesma pessoa no mesmo dia conta uma vez
+    const after = (await dashboard.summary({ period: 'today' })).visits;
+
+    expect(after.current.visits - before.current.visits).toBe(1);
+    expect(after.current.storeViews - before.current.storeViews).toBe(1);
+    expect(after.current.storeAdds - before.current.storeAdds).toBe(1);
+    expect(after.current.storeOrders - before.current.storeOrders).toBe(0);
+    expect(after.current.washViews - before.current.washViews).toBe(1);
+    expect(after.current.bookingOpen - before.current.bookingOpen).toBe(1);
+    expect(after.current.bookingDone - before.current.bookingDone).toBe(0);
+    // O período anterior (ontem) não muda com as visitas de hoje
+    expect(after.previous).toEqual(before.previous);
+    // Só contagens de visita: nada de comissão, cadastros ou e-mails
+    expect(Object.keys(after.current).sort()).toEqual(['bookingDone', 'bookingOpen', 'storeAdds', 'storeOrders', 'storeViews', 'visits', 'washViews']);
   });
 });

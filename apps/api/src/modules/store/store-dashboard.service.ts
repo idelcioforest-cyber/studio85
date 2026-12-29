@@ -55,7 +55,12 @@ export class StoreDashboardService {
 
   async summary(query: StoreDashboardQueryInput) {
     const { current, previous } = rangeFor(query.period);
-    const [now, before] = await Promise.all([this.kpis(current), this.kpis(previous)]);
+    const [now, before, visitsNow, visitsBefore] = await Promise.all([
+      this.kpis(current),
+      this.kpis(previous),
+      this.visits(current),
+      this.visits(previous),
+    ]);
 
     const orders = await this.prisma.storeOrder.findMany({
       where: { placedAt: { gte: current.start, lt: current.end } },
@@ -175,6 +180,7 @@ export class StoreDashboardService {
       previousTo: previous.to,
       kpis: now,
       previous: before,
+      visits: { current: visitsNow, previous: visitsBefore },
       series: [...byDay.entries()].map(([day, v]) => ({ day, ...v })),
       byHour,
       heat,
@@ -199,6 +205,28 @@ export class StoreDashboardService {
       lowStock,
       stock: await this.catalog.stockSummary(),
       live: Object.fromEntries(OPEN.map((s) => [s, live.find((l) => l.status === s)?._count._all ?? 0])),
+    };
+  }
+
+  /**
+   * Visitas do período (anônimas, uma por pessoa por dia em cada tipo): quem entrou no app,
+   * quem viu cada área e quantos seguiram até a sacola, o pedido ou o agendamento.
+   */
+  private async visits(range: Range) {
+    const rows = await this.prisma.siteEvent.groupBy({
+      by: ['type'],
+      where: { day: { gte: range.from, lte: range.to } },
+      _count: { _all: true },
+    });
+    const count = (type: string) => rows.find((r) => r.type === type)?._count._all ?? 0;
+    return {
+      visits: count('visit'),
+      storeViews: count('store_view'),
+      storeAdds: count('store_add'),
+      storeOrders: count('store_order'),
+      washViews: count('wash_view'),
+      bookingOpen: count('booking_open'),
+      bookingDone: count('booking_done'),
     };
   }
 
