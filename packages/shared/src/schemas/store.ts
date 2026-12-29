@@ -257,6 +257,17 @@ export const StoreDeliverSchema = z.object({
 });
 export type StoreDeliverInput = z.infer<typeof StoreDeliverSchema>;
 
+/** Dono ou gerente muda a taxa de entrega de um pedido em aberto (até zerar) */
+export const StoreDeliveryFeeSchema = z.object({
+  deliveryFeeCents: z
+    .number({ error: 'Informe a taxa de entrega' })
+    .int('Taxa de entrega inválida')
+    .min(0, 'A taxa de entrega não pode ser negativa')
+    .max(50_000, 'Taxa de entrega: no máximo R$ 500,00'),
+  reason: optionalText(120),
+});
+export type StoreDeliveryFeeInput = z.infer<typeof StoreDeliveryFeeSchema>;
+
 export const CourierProblemSchema = z.object({ reason: z.string().trim().min(3, 'Diga o que aconteceu').max(160) });
 export type CourierProblemInput = z.infer<typeof CourierProblemSchema>;
 

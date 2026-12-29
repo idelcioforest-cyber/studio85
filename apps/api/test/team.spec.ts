@@ -88,6 +88,7 @@ describe('Equipe: acesso de funcionário', () => {
       [StoreAdminController, 'createCategory'],
       [StoreAdminController, 'deliveryPricing'],
       [StoreAdminController, 'updateDeliveryPricing'],
+      [StoreAdminController, 'deliveryFee'],
       [StoreAdminController, 'couriers'],
       [StoreAdminController, 'couponList'],
       [StoreAdminController, 'settings'],

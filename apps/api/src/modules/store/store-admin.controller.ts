@@ -16,6 +16,8 @@ import {
   StoreDashboardQuerySchema,
   StoreDeliverInput,
   StoreDeliverSchema,
+  StoreDeliveryFeeInput,
+  StoreDeliveryFeeSchema,
   StoreDispatchInput,
   StoreDispatchSchema,
   StoreOrdersQueryInput,
@@ -115,6 +117,12 @@ export class StoreAdminController {
   deliver(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodValidationPipe(StoreDeliverSchema)) body: StoreDeliverInput) {
     // Concluir sem o código do cliente é decisão do dono ou do gerente
     return this.orders.deliver(id, body, 'STORE', { userId: user.id, canSkipCode: canManage(user.roles) });
+  }
+
+  // Sem @Roles(...OPERATION): mudar a taxa de entrega (e devolver dinheiro) é só do dono ou do gerente
+  @Post('orders/:id/delivery-fee')
+  deliveryFee(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodValidationPipe(StoreDeliveryFeeSchema)) body: StoreDeliveryFeeInput) {
+    return this.orders.changeDeliveryFee(id, body, user.id);
   }
 
   @Roles(...OPERATION)

@@ -15,6 +15,7 @@ import {
   CourierLocationInput,
   StoreChangePaymentInput,
   StoreDeliverInput,
+  StoreDeliveryFeeInput,
   StoreQuoteInput,
   StoreRatingInput,
   ageOn,
@@ -592,6 +593,68 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
       if (!recorded && actor === 'STORE') return { success: true, message: `Pedido concluído, mas ${money(order.totalCents)} ficaram fora do caixa. Confira se ele está aberto.` };
     }
     return { success: true, message: 'Pedido concluído.' };
+  }
+
+  /**
+   * Dono ou gerente muda a taxa de entrega de um pedido em aberto, para mais ou para menos (até zerar).
+   * - A pagar na entrega: muda livre; o caixa recebe o total novo na entrega.
+   * - Já pago pelo app: só baixa, e a diferença volta ao cliente pelo Pagar.me (aumentar exigiria cobrar de novo).
+   * A troca só vale se a taxa ainda for a que a tela mostrou: dois cliques juntos não devolvem a diferença duas vezes.
+   */
+  async changeDeliveryFee(id: string, input: StoreDeliveryFeeInput, userId: string) {
+    const order = await this.prisma.storeOrder.findUnique({ where: { id } });
+    if (!order) throw new NotFoundException('Pedido não encontrado.');
+    if (order.fulfillment !== 'DELIVERY') throw new BadRequestException('Só pedido de entrega tem taxa de entrega.');
+    if (order.status === 'DELIVERED' || order.status === 'CANCELLED') throw new BadRequestException('Pedido encerrado: a taxa de entrega não muda mais.');
+    if (order.status === 'AWAITING_PAYMENT') {
+      throw new BadRequestException('O cliente está pagando pelo app agora. Espere o pagamento confirmar para mudar a taxa.');
+    }
+    const fee = input.deliveryFeeCents;
+    const before = order.deliveryFeeCents;
+    if (fee === before) return { success: true, message: `A taxa de entrega já é ${money(fee)}.` };
+    const paidOnline = Boolean(order.paidAt);
+    if (paidOnline && fee > before) {
+      throw new BadRequestException('O cliente já pagou pelo app: dá para baixar a taxa (a diferença volta para ele), mas não para aumentar.');
+    }
+    const totalCents = order.totalCents - before + fee;
+    const moved = await this.prisma.storeOrder.updateMany({
+      where: { id, deliveryFeeCents: before, status: { notIn: ['DELIVERED', 'CANCELLED', 'AWAITING_PAYMENT'] } },
+      data: { deliveryFeeCents: fee, totalCents },
+    });
+    if (!moved.count) throw new ConflictException('O pedido mudou enquanto você editava. Abra de novo e confira a taxa.');
+
+    let refunded = 0;
+    if (paidOnline) {
+      const diff = before - fee;
+      const payment = await this.prisma.payment.findFirst({
+        where: { provider: 'PAGARME', status: { in: ['PAID', 'PARTIALLY_REFUNDED'] }, order: { storeOrderId: id } },
+        orderBy: { paidAt: 'asc' },
+      });
+      try {
+        if (!payment || payment.amountCents - payment.refundedCents < diff) throw new BadRequestException('Não achei o pagamento pelo app deste pedido para devolver a diferença.');
+        await this.pagarme.refund(payment.id, { amountCents: diff, reason: `Conveniência ${order.code}: taxa de entrega reduzida` }, userId);
+        refunded = diff;
+      } catch (error) {
+        // Sem a devolução, a taxa volta a ser a de antes
+        await this.prisma.storeOrder.updateMany({ where: { id, deliveryFeeCents: fee }, data: { deliveryFeeCents: before, totalCents: order.totalCents } });
+        throw error;
+      }
+    }
+    const why = input.reason ? ` (${input.reason})` : '';
+    await this.event(
+      id,
+      null,
+      `Taxa de entrega alterada pela loja: ${money(before)} → ${money(fee)}${why}${refunded ? ` · ${money(refunded)} devolvidos ao cliente pelo app` : ''}`,
+      'STORE',
+    );
+    const shortChange = !paidOnline && order.changeForCents != null && order.changeForCents < totalCents;
+    return {
+      success: true,
+      message:
+        `Taxa de entrega: ${money(fee)}. Total do pedido: ${money(totalCents)}.` +
+        (refunded ? ` ${money(refunded)} voltam ao cliente pelo app.` : '') +
+        (shortChange ? ` Atenção: o cliente pediu troco para ${money(order.changeForCents!)}.` : ''),
+    };
   }
 
   async storeCancel(id: string, reason: string, adminUserId: string) {

@@ -333,6 +333,48 @@ describe('Conveniência (pedido, estoque, cupom, idade e entrega)', () => {
     expect((await prisma.storeOrder.findUniqueOrThrow({ where: { id: order.id } })).status).toBe('DELIVERED');
   });
 
+  it('11. Taxa de entrega: o dono muda livre no pedido a pagar na entrega; pago pelo app, só baixa e devolve a diferença', async () => {
+    routeKm = 2;
+    const { order } = await orders.create(ids.user, { ...base(), items: [{ productId: ids.beer, quantity: 1 }], paymentMethod: 'CASH', changeForCents: 1500, ageConfirmed: true, birthDate: '1990-01-01' });
+    expect(order.deliveryFeeCents).toBe(500);
+    // Sobe a taxa: o total acompanha e avisa do troco que não dá mais
+    const up = await orders.changeDeliveryFee(order.id, { deliveryFeeCents: 1200, reason: 'Chuva forte' }, ids.user);
+    expect(up.message).toMatch(/troco/);
+    let saved = await prisma.storeOrder.findUniqueOrThrow({ where: { id: order.id } });
+    expect(saved).toMatchObject({ deliveryFeeCents: 1200, totalCents: order.totalCents + 700 });
+    // Zera
+    await orders.changeDeliveryFee(order.id, { deliveryFeeCents: 0, reason: null }, ids.user);
+    saved = await prisma.storeOrder.findUniqueOrThrow({ where: { id: order.id } });
+    expect(saved).toMatchObject({ deliveryFeeCents: 0, totalCents: order.totalCents - 500 });
+    const events = await prisma.storeOrderEvent.findMany({ where: { orderId: order.id, message: { contains: 'Taxa de entrega alterada' } } });
+    expect(events).toHaveLength(2);
+    expect(refundSpy).not.toHaveBeenCalled();
+
+    // Pago pelo app: aumentar não pode; baixar devolve a diferença ao cliente
+    const paid = await orders.create(ids.user, { ...base(), items: [{ productId: ids.beer, quantity: 1 }], paymentMethod: 'CASH', ageConfirmed: true, birthDate: '1990-01-01' });
+    await prisma.storeOrder.update({ where: { id: paid.order.id }, data: { paidAt: new Date(), paymentMethod: 'PIX_ONLINE', changeForCents: null } });
+    const payOrder = await prisma.order.create({ data: { storeOrderId: paid.order.id, userId: ids.user, subtotalCents: paid.order.totalCents, totalCents: paid.order.totalCents } });
+    const pix = await prisma.payment.create({ data: { orderId: payOrder.id, provider: 'PAGARME', method: 'PIX', amountCents: paid.order.totalCents, status: 'PAID', paidAt: new Date(), platformFeePercent: 5 } });
+    await expect(orders.changeDeliveryFee(paid.order.id, { deliveryFeeCents: 900, reason: null }, ids.user)).rejects.toBeInstanceOf(BadRequestException);
+    const down = await orders.changeDeliveryFee(paid.order.id, { deliveryFeeCents: 0, reason: 'Cortesia' }, ids.user);
+    expect(refundSpy).toHaveBeenCalledWith(pix.id, expect.objectContaining({ amountCents: 500 }), ids.user);
+    expect(down.message).toMatch(/voltam ao cliente/);
+    expect((await prisma.storeOrder.findUniqueOrThrow({ where: { id: paid.order.id } })).deliveryFeeCents).toBe(0);
+
+    // Devolução recusada: a taxa volta a ser a de antes
+    const other = await orders.create(ids.user, { ...base(), items: [{ productId: ids.beer, quantity: 1 }], paymentMethod: 'CASH', ageConfirmed: true, birthDate: '1990-01-01' });
+    await prisma.storeOrder.update({ where: { id: other.order.id }, data: { paidAt: new Date(), paymentMethod: 'PIX_ONLINE', changeForCents: null } });
+    refundSpy.mockRejectedValueOnce(new BadRequestException('Pagar.me recusou o estorno'));
+    await expect(orders.changeDeliveryFee(other.order.id, { deliveryFeeCents: 0, reason: null }, ids.user)).rejects.toBeInstanceOf(BadRequestException);
+    expect((await prisma.storeOrder.findUniqueOrThrow({ where: { id: other.order.id } })).deliveryFeeCents).toBe(500);
+
+    // Retirada não tem taxa; pedido encerrado não muda mais
+    const pickup = await orders.create(ids.user, { fulfillment: 'PICKUP', addressId: null, couponCode: null, notes: null, items: [{ productId: ids.beer, quantity: 1 }], paymentMethod: 'CASH', ageConfirmed: true, birthDate: '1990-01-01' });
+    await expect(orders.changeDeliveryFee(pickup.order.id, { deliveryFeeCents: 300, reason: null }, ids.user)).rejects.toBeInstanceOf(BadRequestException);
+    await orders.cancelMine(ids.user, pickup.order.id);
+    refundSpy.mockClear();
+  });
+
   it('10. Mesmo produto em duas linhas da sacola: soma para conferir o estoque', async () => {
     const stock = await stockOf(ids.beer);
     const quote = await orders.quote(ids.user, { ...base(), items: [{ productId: ids.beer, quantity: stock }, { productId: ids.beer, quantity: 1 }] });

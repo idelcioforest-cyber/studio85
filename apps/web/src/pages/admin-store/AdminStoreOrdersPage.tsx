@@ -3,7 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, BellOff, Bike, Store as StoreIcon, Printer, Phone, ShieldAlert, MapPin, ChevronRight, Check, PackageCheck, XCircle, Clock } from 'lucide-react';
 import { STORE_CANCEL_REASONS, StoreOpenState, StoreOrderStatus } from '@autowash/shared';
 import { api } from '../../lib/api';
-import { formatPrice } from '../../lib/format';
+import { centsToInput, formatPrice, parsePriceInput } from '../../lib/format';
+import { useAuth } from '../../context/AuthContext';
 import { addressLine, clockTime } from '../../lib/store';
 import { Modal } from '../../components/Modal';
 import { AdminStoreOrder, STATUS_TONE, StoreStateControls, paymentSummary, printTicket, useMinutesSince } from '../../components/store/AdminStoreParts';
@@ -328,11 +329,18 @@ function OrderDetails({ order: o, couriers, onClose, onNotice }: { order: AdminS
   const [cancelling, setCancelling] = useState(false);
   const [code, setCode] = useState('');
   const [doc, setDoc] = useState(false);
+  const { isAdmin } = useAuth();
+  const [feeOpen, setFeeOpen] = useState(false);
+  const [feeInput, setFeeInput] = useState('');
+  const [feeReason, setFeeReason] = useState('');
+  const [feeNotice, setFeeNotice] = useState<string | null>(null);
   useEffect(() => {
     setReason('');
     setCancelling(false);
     setCode('');
     setDoc(false);
+    setFeeOpen(false);
+    setFeeNotice(null);
   }, [o?.id]);
   const act = useMutation({
     mutationFn: ({ action, body }: { action: string; body?: unknown }) => api<{ message?: string }>(`/admin/store/orders/${o!.id}/${action}`, { method: 'POST', body }),
@@ -341,6 +349,10 @@ function OrderDetails({ order: o, couriers, onClose, onNotice }: { order: AdminS
       // Ex.: entregue com o caixa fechado, o dinheiro não entra na conferência
       if (v.action === 'deliver') onNotice(res.message ?? null);
       if (v.action === 'cancel' || v.action === 'deliver') onClose();
+      if (v.action === 'delivery-fee') {
+        setFeeOpen(false);
+        setFeeNotice(res.message ?? null);
+      }
     },
   });
   if (!o) return null;
@@ -348,6 +360,10 @@ function OrderDetails({ order: o, couriers, onClose, onNotice }: { order: AdminS
   const profit = o.subtotalCents - o.discountCents - o.costCents;
   const canFinish = (o.fulfillment === 'DELIVERY' && o.status === 'OUT_FOR_DELIVERY') || (o.fulfillment === 'PICKUP' && ['ACCEPTED', 'READY'].includes(o.status));
   const canCancel = ['AWAITING_PAYMENT', 'PLACED', 'ACCEPTED', 'READY', 'OUT_FOR_DELIVERY'].includes(o.status);
+  // Dono ou gerente muda a taxa de entrega enquanto o pedido está em aberto (pago pelo app: só para baixar)
+  const canEditFee = isAdmin && o.fulfillment === 'DELIVERY' && ['PLACED', 'ACCEPTED', 'READY', 'OUT_FOR_DELIVERY'].includes(o.status);
+  const feeCents = parsePriceInput(feeInput);
+  const feeTooHigh = o.paid && feeCents != null && feeCents > o.deliveryFeeCents;
   return (
     <Modal open onClose={onClose} title={`Pedido ${o.code}`} description={`${o.statusLabel} · feito às ${clockTime(o.placedAt ?? o.createdAt)}`} size="lg">
       <div className="space-y-4">
@@ -366,7 +382,7 @@ function OrderDetails({ order: o, couriers, onClose, onNotice }: { order: AdminS
           <div className="space-y-1 text-sm">
             <p className="font-bold text-ink">{o.customerName}</p>
             {o.customerPhone && (
-              <a href={`tel:${o.customerPhone}`} className="inline-flex items-center gap-1.5 text-ink-muted hover:text-ink">
+              <a href={`tel:${o.customerPhone}`} className="inline-flex items-center gap-1.5 text-ink-muted underline underline-offset-2 hover:text-ink">
                 <Phone className="h-3.5 w-3.5" aria-hidden="true" />
                 {o.customerPhone}
               </a>
@@ -409,9 +425,25 @@ function OrderDetails({ order: o, couriers, onClose, onNotice }: { order: AdminS
                 </div>
               )}
               {o.fulfillment === 'DELIVERY' && (
-                <div className="flex justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <dt className="text-ink-muted">Entrega</dt>
-                  <dd className="text-ink">{formatPrice(o.deliveryFeeCents)}</dd>
+                  <dd className="flex items-center gap-2 text-ink">
+                    {formatPrice(o.deliveryFeeCents)}
+                    {canEditFee && !feeOpen && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFeeInput(centsToInput(o.deliveryFeeCents));
+                          setFeeReason('');
+                          setFeeNotice(null);
+                          setFeeOpen(true);
+                        }}
+                        className="rounded-md px-1.5 py-0.5 text-xs font-semibold text-accent-text underline underline-offset-2 hover:bg-surface"
+                      >
+                        Alterar
+                      </button>
+                    )}
+                  </dd>
                 </div>
               )}
               <div className="flex justify-between text-sm font-extrabold">
@@ -425,6 +457,72 @@ function OrderDetails({ order: o, couriers, onClose, onNotice }: { order: AdminS
             </dl>
           </div>
         </div>
+
+        {feeOpen && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (feeCents == null || feeTooHigh) return;
+              act.mutate({ action: 'delivery-fee', body: { deliveryFeeCents: feeCents, reason: feeReason.trim() || null } });
+            }}
+            className="space-y-2 rounded-xl border border-line p-3"
+            aria-labelledby="fee-title"
+          >
+            <p id="fee-title" className="text-sm font-bold text-ink">
+              Taxa de entrega deste pedido
+            </p>
+            <p className="text-xs text-ink-muted">
+              {o.paid
+                ? 'O cliente já pagou pelo app: você pode baixar a taxa ou zerar, e a diferença volta para ele pelo Pagar.me.'
+                : 'Cobre o valor que quiser, de zero até R$ 500. O total do pedido e o valor a receber na entrega mudam junto.'}
+            </p>
+            <div className="flex flex-wrap items-end gap-2">
+              <div>
+                <label htmlFor="fee-value" className="label">
+                  Valor (R$)
+                </label>
+                <input
+                  id="fee-value"
+                  inputMode="decimal"
+                  value={feeInput}
+                  onChange={(e) => setFeeInput(e.target.value)}
+                  className="field w-28"
+                  aria-invalid={feeInput !== '' && (feeCents == null || feeTooHigh)}
+                  aria-describedby="fee-hint"
+                />
+              </div>
+              <button type="button" onClick={() => setFeeInput('0,00')} className="btn-secondary px-3 py-2 text-xs">
+                Grátis
+              </button>
+              <div className="w-full min-w-0 sm:w-auto sm:flex-1">
+                <label htmlFor="fee-reason" className="label">
+                  Motivo (opcional)
+                </label>
+                <input id="fee-reason" maxLength={120} value={feeReason} onChange={(e) => setFeeReason(e.target.value)} className="field w-full" placeholder="Ex.: cliente perto, chuva, cortesia" />
+              </div>
+            </div>
+            <p id="fee-hint" className={`text-xs ${feeInput !== '' && (feeCents == null || feeTooHigh) ? 'text-danger' : 'text-ink-muted'}`}>
+              {feeCents == null
+                ? 'Digite um valor, por exemplo 7,00.'
+                : feeTooHigh
+                  ? 'Já pago pelo app: não dá para aumentar a taxa.'
+                  : `Total do pedido fica ${formatPrice(o.totalCents - o.deliveryFeeCents + feeCents)}.`}
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setFeeOpen(false)} className="btn-secondary px-3 py-2 text-xs">
+                Voltar
+              </button>
+              <button type="submit" disabled={act.isPending || feeCents == null || feeTooHigh} className="btn-primary px-3 py-2 text-xs">
+                Salvar taxa
+              </button>
+            </div>
+          </form>
+        )}
+        {feeNotice && (
+          <p className="rounded-xl border border-success/30 bg-success/10 p-3 text-sm text-success" role="status">
+            {feeNotice}
+          </p>
+        )}
 
         <details className="text-sm">
           <summary className="cursor-pointer font-semibold text-ink">Linha do tempo</summary>
