@@ -223,7 +223,7 @@ export class StoreCatalogService {
   async setProductActive(id: string, isActive: boolean) {
     const current = await this.prisma.storeProduct.findUnique({ where: { id }, select: { priceCents: true } });
     if (!current) throw new NotFoundException('Produto não encontrado.');
-    if (isActive && current.priceCents < 1) throw new BadRequestException('Coloque o preço antes de pôr o produto na vitrine.');
+    if (isActive && current.priceCents < 1) throw new BadRequestException('Ponha o preço antes de colocar o produto na loja.');
     const product = await this.prisma.storeProduct.update({ where: { id }, data: { isActive } });
     return { success: true, product: this.adminProduct(product) };
   }

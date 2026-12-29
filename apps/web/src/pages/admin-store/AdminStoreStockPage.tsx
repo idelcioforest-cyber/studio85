@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PackagePlus, PackageMinus, ClipboardCheck, AlertTriangle, Boxes, Wallet } from 'lucide-react';
 import { api } from '../../lib/api';
@@ -60,6 +61,20 @@ export default function AdminStoreStockPage() {
   const { data: products = [] } = useQuery({ queryKey: ['admin', 'store', 'products'], queryFn: () => api<StockProduct[]>('/admin/store/products') });
   const { data: stock } = useQuery({ queryKey: ['admin', 'store', 'stock'], queryFn: () => api<Stock>('/admin/store/stock') });
   const product = products.find((p) => p.id === productId);
+  // Veio do "Lançar estoque" de um produto: abre a entrada já com ele escolhido
+  const [params, setParams] = useSearchParams();
+  const wanted = params.get('produto');
+  useEffect(() => {
+    if (!wanted || products.length === 0) return;
+    if (products.some((p) => p.id === wanted)) {
+      setType('PURCHASE');
+      setProductId(wanted);
+      setMessage(null);
+      document.getElementById('st-qty')?.focus();
+    }
+    setParams({}, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wanted, products.length]);
   const toBuy = useMemo(() => products.filter((p) => p.trackStock && p.isActive && p.stockQty <= p.minStock).sort((a, b) => a.stockQty - b.stockQty), [products]);
 
   const save = useMutation({

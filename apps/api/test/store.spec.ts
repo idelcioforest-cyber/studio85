@@ -266,7 +266,7 @@ describe('Conveniência (pedido, estoque, cupom, idade e entrega)', () => {
     const draft = await prisma.storeProduct.create({
       data: { categoryId: ids.category, name: `Importado ${tag}`, priceCents: 0, isActive: false, trackStock: false, imageSource: 'Open Food Facts' },
     });
-    await expect(catalog.setProductActive(draft.id, true)).rejects.toThrow(/Coloque o preço/);
+    await expect(catalog.setProductActive(draft.id, true)).rejects.toThrow(/Ponha o preço antes de colocar o produto na loja/);
     // Mesmo que alguém marque direto no banco, sem preço não aparece nem vende
     await prisma.storeProduct.update({ where: { id: draft.id }, data: { isActive: true } });
     const shown = (await catalog.publicCatalog()).categories.flatMap((c) => c.products).map((p) => p.id);
@@ -280,6 +280,15 @@ describe('Conveniência (pedido, estoque, cupom, idade e entrega)', () => {
     expect(on.product.isActive).toBe(true);
     const after = await catalog.publicCatalog();
     expect(after.categories.flatMap((c) => c.products).map((p) => p.id)).toContain(draft.id);
+    // "Tirar da loja": some da loja e não entra na sacola; "Colocar na loja" traz de volta com o mesmo preço
+    const off = await catalog.setProductActive(draft.id, false);
+    expect(off.product.isActive).toBe(false);
+    expect((await catalog.publicCatalog()).categories.flatMap((c) => c.products).map((p) => p.id)).not.toContain(draft.id);
+    expect((await orders.quote(ids.user, { ...base(), items: [{ productId: draft.id, quantity: 1 }] })).lines[0].issue).toBe('UNAVAILABLE');
+    const back = await catalog.setProductActive(draft.id, true);
+    expect(back.product.isActive).toBe(true);
+    expect(back.product.priceCents).toBe(450);
+    expect((await catalog.publicCatalog()).categories.flatMap((c) => c.products).map((p) => p.id)).toContain(draft.id);
   });
 
   /** Simula o Pagar.me confirmando um pagamento online de um pedido da conveniência */

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { barcodeKey } from '@autowash/shared';
-import { Plus, Search, Pencil, Snowflake, Camera, Trash2, FolderCog, ArrowUp, ArrowDown, ZoomIn } from 'lucide-react';
+import { Plus, Search, Pencil, Snowflake, Camera, Trash2, FolderCog, ArrowUp, ArrowDown, ZoomIn, Store, EyeOff } from 'lucide-react';
 import { api, uploadFile } from '../../lib/api';
 import { formatPrice, parsePriceInput as toCents } from '../../lib/format';
 import { CATEGORY_ICON_KEYS, categoryIcon, foldText } from '../../lib/store';
@@ -96,9 +96,21 @@ export default function AdminStoreProductsPage() {
   const { data: products = [], isLoading } = useQuery({ queryKey: ['admin', 'store', 'products'], queryFn: () => api<AdminProduct[]>('/admin/store/products') });
   const { data: categories = [], isSuccess: categoriesReady } = useQuery({ queryKey: ['admin', 'store', 'categories'], queryFn: () => api<AdminCategory[]>('/admin/store/categories') });
 
+  // Aviso do último "Colocar na loja" ou "Tirar da loja" (lido pelo leitor de tela)
+  const [notice, setNotice] = useState<string | null>(null);
   const toggle = useMutation({
-    mutationFn: ({ id, isActive }: { id: string; isActive: boolean }) => api(`/admin/store/products/${id}/active`, { method: 'PATCH', body: { isActive } }),
-    onSuccess: () => {
+    mutationFn: ({ product, isActive }: { product: AdminProduct; isActive: boolean }) =>
+      api(`/admin/store/products/${product.id}/active`, { method: 'PATCH', body: { isActive } }),
+    onMutate: () => setNotice(null),
+    onSuccess: (_res, { product, isActive }) => {
+      const name = fullName(product);
+      setNotice(
+        !isActive
+          ? `${name} saiu da loja. Para voltar, toque em “Colocar na loja”.`
+          : product.trackStock && product.stockQty <= 0
+            ? `${name} está na loja, mas com estoque zero: o cliente vê esgotado até você lançar a quantidade em Estoque.`
+            : `${name} está na loja.`,
+      );
       queryClient.invalidateQueries({ queryKey: ['admin', 'store'] });
       queryClient.invalidateQueries({ queryKey: ['store', 'catalog'] });
     },
@@ -143,10 +155,10 @@ export default function AdminStoreProductsPage() {
           <p className="eyebrow">Conveniência</p>
           <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">Produtos</h1>
           <p className="mt-1 text-sm text-ink-muted">
-            {products.length} produtos · {products.filter((p) => p.isActive).length} na vitrine
+            {products.length} produtos · {products.filter((p) => p.isActive && p.priceCents > 0).length} na loja
             {unpriced > 0 ? ` · ${unpriced} sem preço` : ''} · {products.filter((p) => p.lowStock && p.isActive).length} com estoque baixo
           </p>
-          {!isAdmin && <p className="mt-1 text-sm text-ink">Acabou um produto? Desmarque “Vitrine” e ele sai da loja na hora.</p>}
+          {!isAdmin && <p className="mt-1 text-sm text-ink">Acabou um produto? Toque em “Tirar da loja” e ele sai na hora.</p>}
         </div>
         {isAdmin && (
         <div className="flex flex-wrap gap-2">
@@ -185,7 +197,7 @@ export default function AdminStoreProductsPage() {
           {(
             [
               ['all', 'Todos'],
-              ['inactive', 'Fora da vitrine'],
+              ['inactive', 'Fora da loja'],
               ['noprice', 'Sem preço'],
               ['nophoto', 'Sem foto'],
               ['low', 'Estoque baixo'],
@@ -202,7 +214,7 @@ export default function AdminStoreProductsPage() {
       {isAdmin && unpriced > 0 && filter !== 'noprice' && (
         <div className="card flex flex-col gap-2 border-accent/40 bg-accent/10 p-4 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-sm text-ink">
-            <strong>{unpriced} produtos do catálogo esperando o seu preço.</strong> Eles não aparecem para o cliente. Escolha os que você vende, coloque o preço e ligue “Na vitrine”.
+            <strong>{unpriced} produtos do catálogo esperando o seu preço.</strong> Eles não aparecem para o cliente. Escolha os que você vende e ponha o preço: ao salvar, o produto já entra na loja.
           </p>
           <button type="button" onClick={() => setFilter('noprice')} className="btn-secondary flex-shrink-0 px-3 py-2 text-xs">
             Ver os sem preço
@@ -215,6 +227,9 @@ export default function AdminStoreProductsPage() {
           {toggle.error.message}
         </p>
       )}
+      <p role="status" className={notice ? 'rounded-xl border border-line bg-surface p-3 text-sm text-ink' : 'sr-only'}>
+        {notice}
+      </p>
 
       <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
         {visible.map((p) => (
@@ -234,7 +249,7 @@ export default function AdminStoreProductsPage() {
                 {p.marginPercent != null && <span className={`ml-2 text-xs font-semibold ${p.marginPercent < 20 ? 'text-warning' : 'text-success'}`}>{p.marginPercent}% margem</span>}
               </p>
               <div className="mt-1 flex flex-wrap gap-1">
-                {!p.isActive && <span className="rounded-full border border-line-strong px-2 py-0.5 text-[11px] font-bold text-ink-muted">Fora da vitrine</span>}
+                {!p.isActive && <span className="rounded-full border border-line-strong px-2 py-0.5 text-[11px] font-bold text-ink-muted">Fora da loja</span>}
                 <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${!p.trackStock ? 'bg-subtle text-ink-muted' : p.stockQty <= 0 ? 'bg-danger/10 text-danger' : p.lowStock ? 'bg-warning/15 text-warning' : 'bg-success/10 text-success'}`}>
                   {!p.trackStock ? 'Sem controle' : p.stockQty <= 0 ? 'Esgotado' : `${p.stockQty} em estoque`}
                 </span>
@@ -246,37 +261,57 @@ export default function AdminStoreProductsPage() {
                 )}
                 {p.sold30d > 0 && <span className="rounded-full bg-subtle px-2 py-0.5 text-[11px] font-semibold text-ink">{p.sold30d} vendidos/30d</span>}
               </div>
+              {/* Na loja com controle de estoque e nada lançado: o cliente vê, mas não consegue comprar */}
+              {p.isActive && p.priceCents > 0 && p.trackStock && p.stockQty <= 0 && (
+                <p className="mt-1.5 text-xs text-ink">
+                  O cliente vê esgotado.{' '}
+                  <Link to={`/admin/loja/estoque?produto=${p.id}`} className="font-semibold text-accent-text underline underline-offset-2">
+                    Lançar estoque
+                  </Link>
+                </p>
+              )}
+              {/* Embaixo das etiquetas: o botão não aperta o nome do produto no celular */}
+              <div className="mt-2">
+                {p.priceCents < 1 ? (
+                  // Sem preço não vai para a loja: o dono abre, põe o preço e ao salvar ele já entra
+                  isAdmin && (
+                    <button type="button" onClick={() => openForm(p)} className="text-xs font-semibold text-accent-text underline underline-offset-2" aria-label={`Pôr preço em ${p.name}`}>
+                      Pôr preço
+                    </button>
+                  )
+                ) : p.isActive ? (
+                  <button
+                    type="button"
+                    onClick={() => toggle.mutate({ product: p, isActive: false })}
+                    disabled={toggle.isPending && toggle.variables?.product.id === p.id}
+                    className="btn-secondary whitespace-nowrap px-2.5 py-1.5 text-xs"
+                    aria-label={`Tirar da loja: ${fullName(p)}`}
+                  >
+                    <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                    Tirar da loja
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => toggle.mutate({ product: p, isActive: true })}
+                    disabled={toggle.isPending && toggle.variables?.product.id === p.id}
+                    className="btn-primary whitespace-nowrap px-2.5 py-1.5 text-xs"
+                    aria-label={`Colocar na loja: ${fullName(p)}`}
+                  >
+                    <Store className="h-3.5 w-3.5" aria-hidden="true" />
+                    Colocar na loja
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="flex flex-col items-end justify-between gap-2">
-              {isAdmin ? (
+            {isAdmin && (
+              <div className="flex-shrink-0">
                 <button type="button" onClick={() => openForm(p)} className="btn-secondary px-2.5 py-1.5 text-xs" aria-label={`Editar ${p.name}`}>
                   <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                   Editar
                 </button>
-              ) : (
-                <span />
-              )}
-              {p.priceCents < 1 ? (
-                // Sem preço não vai para a vitrine: o dono abre, coloca o preço e liga
-                isAdmin ? (
-                  <button type="button" onClick={() => openForm(p)} className="text-xs font-semibold text-accent-text underline underline-offset-2" aria-label={`Pôr preço em ${p.name}`}>
-                    Pôr preço
-                  </button>
-                ) : (
-                  <span className="text-xs text-ink-muted">Sem preço</span>
-                )
-              ) : (
-                <label className="flex items-center gap-1.5 text-xs font-semibold text-ink">
-                  <input
-                    type="checkbox"
-                    checked={p.isActive}
-                    onChange={(e) => toggle.mutate({ id: p.id, isActive: e.target.checked })}
-                    className="h-4 w-4 accent-amber-500"
-                  />
-                  Vitrine
-                </label>
-              )}
-            </div>
+              </div>
+            )}
           </li>
         ))}
       </ul>
@@ -363,7 +398,8 @@ function ProductForm({
             isCold: editing.isCold,
             isAgeRestricted: editing.isAgeRestricted,
             isFeatured: editing.isFeatured,
-            isActive: editing.isActive,
+            // Ainda sem preço: ao salvar com o preço, ele já entra na loja (o dono desliga se não quiser vender)
+            isActive: editing.priceCents < 1 ? true : editing.isActive,
             tint: editing.tint ?? '#f59e0b',
           }
         : { ...blank, barcode: initialBarcode },
@@ -576,12 +612,14 @@ function ProductForm({
             <p className={`rounded-xl bg-subtle px-3 py-2 text-sm font-bold ${margin == null ? 'text-ink-muted' : margin < 20 ? 'text-warning' : 'text-success'}`}>{margin == null ? 'informe o custo' : `${margin}%`}</p>
           </div>
         </div>
-        {editing && editing.priceCents < 1 && !f.isActive && (
-          <p className="text-xs text-ink-muted">Depois de pôr o preço, ligue “Na vitrine” aqui embaixo para o cliente ver o produto.</p>
+        {editing && editing.priceCents < 1 && (
+          <p className="text-xs text-ink-muted">
+            {f.isActive ? 'Ao salvar com o preço, o produto já entra na loja. Se ainda não quer vender, desligue “Na loja” aqui embaixo.' : 'Com “Na loja” desligado, ele fica guardado com o preço e o cliente não vê.'}
+          </p>
         )}
         {promo != null && price != null && (
           <p className={`text-xs ${promo < price ? 'text-ink-muted' : 'text-danger'}`}>
-            {promo < price ? `Na vitrine aparece "de ${formatPrice(price)} por ${formatPrice(promo)}". Só use se o preço normal foi praticado de verdade (Código de Defesa do Consumidor).` : 'O preço da oferta precisa ser menor que o preço normal.'}
+            {promo < price ? `Na loja aparece "de ${formatPrice(price)} por ${formatPrice(promo)}". Só use se o preço normal foi praticado de verdade (Código de Defesa do Consumidor).` : 'O preço da oferta precisa ser menor que o preço normal.'}
           </p>
         )}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -621,7 +659,7 @@ function ProductForm({
         </div>
         <fieldset className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <legend className="label">Marcações</legend>
-          <Toggle checked={f.isActive} onChange={check('isActive')} label="Na vitrine" hint="Desligado, o cliente não vê" />
+          <Toggle checked={f.isActive} onChange={check('isActive')} label="Na loja" hint="Desligado, o cliente não vê" />
           <Toggle checked={f.isAgeRestricted} onChange={check('isAgeRestricted')} label="Bebida alcoólica (+18)" hint="Pede maioridade e documento na entrega" />
           <Toggle checked={f.isCold} onChange={check('isCold')} label="Selo “Gelada”" hint="Vai para a geladeira" />
           <Toggle checked={f.isFeatured} onChange={check('isFeatured')} label="Destaque" hint="Aparece nos mais pedidos da página inicial" />
@@ -637,7 +675,7 @@ function ProductForm({
             <button
               type="button"
               onClick={() => {
-                if (window.confirm(`Excluir ${editing.name}? Se já foi vendido, ele só sai da vitrine.`)) remove.mutate();
+                if (window.confirm(`Excluir ${editing.name}? Se já foi vendido, ele só sai da loja.`)) remove.mutate();
               }}
               className="btn-danger"
             >
