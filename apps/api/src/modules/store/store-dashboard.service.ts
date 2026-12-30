@@ -3,6 +3,7 @@ import { STORE_LOW_STOCK_UNITS, StoreDashboardQueryInput, STORE_TIMEZONE, shopCl
 import { PrismaService } from '../../prisma/prisma.service';
 import { addDays, toZonedDateString, zonedTimeToUtc } from '../../common/utils/timezone.util';
 import { StoreCatalogService } from './store-catalog.service';
+import { CLIENTS_ONLY } from '../../common/utils/client-filter';
 
 const TZ = STORE_TIMEZONE;
 const OPEN = ['PLACED', 'ACCEPTED', 'READY', 'OUT_FOR_DELIVERY'] as const;
@@ -55,11 +56,14 @@ export class StoreDashboardService {
 
   async summary(query: StoreDashboardQueryInput) {
     const { current, previous } = rangeFor(query.period);
-    const [now, before, visitsNow, visitsBefore] = await Promise.all([
+    const [now, before, visitsNow, visitsBefore, peopleNow, peopleBefore, accounts] = await Promise.all([
       this.kpis(current),
       this.kpis(previous),
       this.visits(current),
       this.visits(previous),
+      this.people(current),
+      this.people(previous),
+      this.accounts(),
     ]);
 
     const orders = await this.prisma.storeOrder.findMany({
@@ -181,6 +185,7 @@ export class StoreDashboardService {
       kpis: now,
       previous: before,
       visits: { current: visitsNow, previous: visitsBefore },
+      people: { current: peopleNow, previous: peopleBefore, ...accounts },
       series: [...byDay.entries()].map(([day, v]) => ({ day, ...v })),
       byHour,
       heat,
@@ -228,6 +233,29 @@ export class StoreDashboardService {
       bookingOpen: count('booking_open'),
       bookingDone: count('booking_done'),
     };
+  }
+
+  /** Cadastros novos e clientes que entraram logados no período (a equipe não conta) */
+  private async people(range: Range) {
+    const [signups, active] = await Promise.all([
+      this.prisma.user.count({ where: { AND: [CLIENTS_ONLY, { createdAt: { gte: range.start, lt: range.end } }] } }),
+      this.prisma.userActivityDay.findMany({
+        where: { day: { gte: range.from, lte: range.to }, user: CLIENTS_ONLY },
+        select: { userId: true },
+        distinct: ['userId'],
+      }),
+    ]);
+    return { signups, active: active.length };
+  }
+
+  /** Clientes com conta e quem parou no meio do cadastro (até hoje, não depende do período) */
+  private async accounts() {
+    const [clients, pendingVerification, incompleteProfile] = await Promise.all([
+      this.prisma.user.count({ where: { AND: [CLIENTS_ONLY, { status: { in: ['ACTIVE', 'PENDING_VERIFICATION'] } }] } }),
+      this.prisma.user.count({ where: { AND: [CLIENTS_ONLY, { status: 'PENDING_VERIFICATION' }] } }),
+      this.prisma.user.count({ where: { AND: [CLIENTS_ONLY, { status: 'ACTIVE', OR: [{ profileIncomplete: true }, { mustChangePassword: true }] }] } }),
+    ]);
+    return { clients, pendingVerification, incompleteProfile };
   }
 
   /** Indicadores de um período */

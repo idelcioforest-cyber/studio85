@@ -12,11 +12,12 @@ import { PasswordRules } from './PasswordRules';
 export function CompleteProfileModal() {
   const { user, isStaff } = useAuth();
   if (!user || !(user.mustChangePassword || user.profileIncomplete)) return null;
-  return isStaff && !user.profileIncomplete ? <StaffFirstPassword /> : <ClientCompleteProfile />;
+  // Cadastro completo (funcionário novo ou cliente que recebeu senha provisória do dono): só cria a senha
+  return !user.profileIncomplete ? <FirstPassword staff={isStaff} /> : <ClientCompleteProfile />;
 }
 
-/** Funcionário: troca a senha provisória pela própria (não pede CPF nem aceite de termos de cliente) */
-function StaffFirstPassword() {
+/** Troca a senha provisória pela própria (não pede CPF nem aceite de termos: a conta já tem) */
+function FirstPassword({ staff }: { staff: boolean }) {
   const { user, setFirstPassword, logout } = useAuth();
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -45,8 +46,12 @@ function StaffFirstPassword() {
     <Modal
       open
       onClose={logout}
-      title={`Boas-vindas à equipe, ${user?.name.split(' ')[0] ?? ''}`.trim()}
-      description="Crie uma senha só sua para entrar no painel. A senha provisória para de valer. Fechar esta janela encerra a sessão."
+      title={staff ? `Boas-vindas à equipe, ${user?.name.split(' ')[0] ?? ''}`.trim() : 'Crie sua nova senha'}
+      description={
+        staff
+          ? 'Crie uma senha só sua para entrar no painel. A senha provisória para de valer. Fechar esta janela encerra a sessão.'
+          : 'Você entrou com uma senha provisória. Crie uma senha só sua: a provisória para de valer. Fechar esta janela encerra a sessão.'
+      }
     >
       <form onSubmit={handleSubmit} className="space-y-3.5" noValidate>
         {error && !(error instanceof ApiError && error.fieldErrors.length > 0) && (

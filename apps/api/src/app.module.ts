@@ -27,6 +27,7 @@ import { PlatformModule } from './modules/platform/platform.module';
 import { RevenueModule } from './modules/revenue/revenue.module';
 import { StoreModule } from './modules/store/store.module';
 import { TeamModule } from './modules/team/team.module';
+import { CustomersModule } from './modules/customers/customers.module';
 
 @Module({
   imports: [
@@ -59,6 +60,7 @@ import { TeamModule } from './modules/team/team.module';
     RevenueModule,
     StoreModule,
     TeamModule,
+    CustomersModule,
   ],
   providers: [
     // Rate Limiting global (ForestSecurity Seção 6)

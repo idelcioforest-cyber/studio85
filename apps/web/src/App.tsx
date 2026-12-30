@@ -29,6 +29,7 @@ import {
   Receipt,
   Users,
   UserRound,
+  Contact,
   type LucideIcon,
 } from 'lucide-react';
 import { track } from './lib/analytics';
@@ -71,6 +72,7 @@ import AdminStoreDeliveryPage from './pages/admin-store/AdminStoreDeliveryPage';
 import AdminStoreCouponsPage from './pages/admin-store/AdminStoreCouponsPage';
 import AdminStoreSettingsPage from './pages/admin-store/AdminStoreSettingsPage';
 import AdminTeamPage from './pages/AdminTeamPage';
+import AdminCustomersPage from './pages/AdminCustomersPage';
 
 const THEME_STORAGE_KEY = 'studio85_theme';
 
@@ -225,6 +227,8 @@ function Shell() {
   const bottomScroll = navLinks.length > 7;
   // Cliente logado: topo com "Meus dados" e "Sair"
   const clientTop = isLoggedIn && !isStaff;
+  // Topo com mais botões (cliente com "Meus dados"; conta da plataforma com Clientes, Equipe e Plataforma): o nome ao lado do logo só a partir de 640 px
+  const narrowLogo = clientTop || isSuperAdmin;
 
   // Áreas do cliente: sem login não mostram nenhum dado, só o convite para entrar
   const clientOnly = (page: JSX.Element) => {
@@ -250,9 +254,9 @@ function Shell() {
           <Link to={storeModule ? storeHome : isStaff ? '/admin/patio' : isLoggedIn ? '/loja' : '/'} className="flex flex-shrink-0 items-center gap-2.5">
             <img src="/logo-480.png" alt="" className="h-9 w-9 object-contain" />
             {/* Tela estreita: o nome some da vista, mas o link continua com nome para o leitor de tela.
-                Cliente logado tem "Meus dados" e "Sair" no topo: o nome só aparece a partir de 640 px. */}
-            <span className={`sr-only ${clientTop ? 'sm:hidden' : 'min-[380px]:hidden'}`}>Studio 85</span>
-            <div className={`hidden leading-tight ${clientTop ? 'sm:block' : 'min-[380px]:block'}`}>
+                Cliente logado e conta da plataforma têm mais botões no topo: o nome só aparece a partir de 640 px. */}
+            <span className={`sr-only ${narrowLogo ? 'sm:hidden' : 'min-[380px]:hidden'}`}>Studio 85</span>
+            <div className={`hidden leading-tight ${narrowLogo ? 'sm:block' : 'min-[380px]:block'}`}>
               <span className="block text-base font-extrabold tracking-tight text-ink">Studio 85</span>
               {/* No computador o cliente logado tem o menu inteiro no topo: a linha de baixo sai para tudo caber */}
               <span className={`block text-[11px] font-medium text-ink-muted ${clientTop ? 'xl:hidden' : ''}`}>
@@ -289,6 +293,20 @@ function Shell() {
           <div className="flex flex-shrink-0 items-center gap-1.5">
             {isAdmin && (
               <NavLink
+                to="/admin/clientes"
+                aria-label="Clientes"
+                className={({ isActive }) =>
+                  `inline-flex items-center rounded-lg p-2 transition ${
+                    isActive ? 'bg-subtle text-ink' : 'text-ink-muted hover:bg-subtle hover:text-ink'
+                  }`
+                }
+                title="Clientes"
+              >
+                <Contact className="h-5 w-5" aria-hidden="true" />
+              </NavLink>
+            )}
+            {isAdmin && (
+              <NavLink
                 to="/admin/equipe"
                 aria-label="Equipe"
                 className={({ isActive }) =>
@@ -301,18 +319,19 @@ function Shell() {
                 <Users className="h-5 w-5" aria-hidden="true" />
               </NavLink>
             )}
+            {/* Plataforma com nome à vista: no topo até 1280 px; acima disso o menu ocupa o topo e o botão vai para a faixa do módulo */}
             {isSuperAdmin && (
               <NavLink
                 to="/plataforma"
-                aria-label="Plataforma"
+                title="Plataforma"
                 className={({ isActive }) =>
-                  `inline-flex items-center rounded-lg p-2 transition ${
+                  `inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg p-2 text-sm font-semibold transition sm:px-2.5 xl:hidden ${
                     isActive ? 'bg-subtle text-ink' : 'text-ink-muted hover:bg-subtle hover:text-ink'
                   }`
                 }
-                title="Plataforma"
               >
                 <Gauge className="h-5 w-5" aria-hidden="true" />
+                <span className="max-sm:sr-only">Plataforma</span>
               </NavLink>
             )}
             <button
@@ -374,15 +393,27 @@ function Shell() {
                     ? 'Caixa, pedidos, produtos, entregas e vendas da conveniência'
                     : 'Agenda, pátio e caixa da estética automotiva'}
               </span>
-              {user && (
-                <span
-                  className="ml-auto hidden max-w-[180px] flex-shrink-0 items-center gap-1.5 text-sm font-semibold text-ink md:inline-flex"
-                  title={user.name}
-                >
-                  <UserRound className="h-4 w-4 flex-shrink-0 text-ink-muted" aria-hidden="true" />
-                  <span className="truncate">{user.name.split(' ')[0]}</span>
-                </span>
-              )}
+              <div className="ml-auto flex flex-shrink-0 items-center gap-3">
+                {isSuperAdmin && (
+                  <NavLink
+                    to="/plataforma"
+                    className={({ isActive }) =>
+                      `hidden items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-sm font-semibold transition xl:inline-flex ${
+                        isActive ? 'border-ink bg-subtle text-ink' : 'border-line-strong text-ink hover:bg-subtle'
+                      }`
+                    }
+                  >
+                    <Gauge className="h-4 w-4" aria-hidden="true" />
+                    Plataforma
+                  </NavLink>
+                )}
+                {user && (
+                  <span className="hidden max-w-[180px] items-center gap-1.5 text-sm font-semibold text-ink md:inline-flex" title={user.name}>
+                    <UserRound className="h-4 w-4 flex-shrink-0 text-ink-muted" aria-hidden="true" />
+                    <span className="truncate">{user.name.split(' ')[0]}</span>
+                  </span>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -409,6 +440,7 @@ function Shell() {
           <Route path="/admin/loja/cupons" element={adminOnly(<AdminStoreCouponsPage />)} />
           <Route path="/admin/loja/ajustes" element={adminOnly(<AdminStoreSettingsPage />)} />
           <Route path="/admin/equipe" element={adminOnly(<AdminTeamPage />)} />
+          <Route path="/admin/clientes" element={adminOnly(<AdminCustomersPage />)} />
           <Route path="/plataforma" element={isSuperAdmin ? <SuperAdminPage /> : <Navigate to="/" replace />} />
           {/* Link privado que o dono manda ao cliente: não aparece em menu nenhum */}
           <Route path="/assinatura/:token" element={<SubscriptionSetupPage />} />

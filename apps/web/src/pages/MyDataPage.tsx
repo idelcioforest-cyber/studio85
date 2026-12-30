@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Car, ChevronRight, ClipboardList, LogOut, MapPin, MessageCircle, Receipt, Save } from 'lucide-react';
+import { Car, ChevronRight, ClipboardList, KeyRound, LogOut, MapPin, MessageCircle, Receipt, Save } from 'lucide-react';
 import { useAuth, ProfileData } from '../context/AuthContext';
 import { api, ApiError } from '../lib/api';
 import { formatPhone, whatsappLink } from '../lib/format';
+import { PasswordInput } from '../components/PasswordInput';
+import { PasswordRules } from '../components/PasswordRules';
 
 const PROFILE_KEY = ['auth', 'profile'] as const;
 
@@ -134,6 +136,8 @@ export default function MyDataPage() {
         </form>
       )}
 
+      {profile && <ChangePassword />}
+
       <nav aria-label="Atalhos da conta" className="card divide-y divide-line">
         {shortcuts.map((s) => (
           <Link key={s.to} to={s.to} className="flex items-center gap-3 px-5 py-3.5 text-sm font-semibold text-ink transition hover:bg-subtle">
@@ -152,8 +156,91 @@ export default function MyDataPage() {
   );
 }
 
+/** Trocar a própria senha: pede a atual. Quem esqueceu a atual tem o caminho de ajuda logo abaixo. */
+function ChangePassword() {
+  const [current, setCurrent] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [mismatch, setMismatch] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+
+  const change = useMutation({
+    mutationFn: () => api<{ message: string }>('/auth/change-password', { method: 'POST', body: { currentPassword: current, newPassword: password } }),
+    onMutate: () => setDone(null),
+    onSuccess: (res) => {
+      setDone(res.message);
+      setCurrent('');
+      setPassword('');
+      setConfirm('');
+    },
+  });
+  const fieldError = (field: string) => (change.error instanceof ApiError ? change.error.fieldError(field) : undefined);
+
+  return (
+    <form
+      className="card space-y-4 p-5 sm:p-6"
+      noValidate
+      aria-labelledby="md-senha"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const differs = password !== confirm;
+        setMismatch(differs);
+        if (!differs) change.mutate();
+      }}
+    >
+      <div>
+        <h2 id="md-senha" className="flex items-center gap-2 text-lg font-bold text-ink">
+          <KeyRound className="h-5 w-5 text-ink-muted" aria-hidden="true" />
+          Trocar senha
+        </h2>
+        <p className="mt-1 text-sm text-ink-muted">Digite a senha que você usa hoje e escolha uma nova.</p>
+      </div>
+      {change.error && !(change.error instanceof ApiError && change.error.fieldErrors.length > 0) && (
+        <p className="rounded-xl border border-danger/30 bg-danger/10 p-3 text-sm text-danger" role="alert">
+          {change.error.message}
+        </p>
+      )}
+      {done && (
+        <p className="rounded-xl border border-success/30 bg-success/10 p-3 text-sm font-semibold text-success" role="status">
+          {done}
+        </p>
+      )}
+      <Field id="md-current" label="Senha atual" error={fieldError('currentPassword')}>
+        <PasswordInput id="md-current" autoComplete="current-password" required value={current} onChange={(e) => setCurrent(e.target.value)} />
+      </Field>
+      <div>
+        <Field id="md-new" label="Nova senha" error={fieldError('newPassword')}>
+          <PasswordInput id="md-new" autoComplete="new-password" required aria-describedby="md-new-rules" value={password} onChange={(e) => setPassword(e.target.value)} />
+        </Field>
+        <PasswordRules id="md-new-rules" value={password} />
+      </div>
+      <Field id="md-confirm" label="Confirme a nova senha" error={mismatch ? 'A confirmação não é igual à nova senha.' : undefined}>
+        <PasswordInput id="md-confirm" autoComplete="new-password" required value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+      </Field>
+      <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-sm text-ink-muted">
+          Esqueceu a senha atual? Saia e use "Esqueci minha senha" na entrada, ou{' '}
+          <a
+            href={whatsappLink('Olá! Preciso de ajuda com a senha da minha conta no app do Studio 85.')}
+            target="_blank"
+            rel="noreferrer"
+            className="font-semibold text-ink underline hover:text-accent-text"
+          >
+            fale com o Studio 85<span className="sr-only"> (abre o WhatsApp)</span>
+          </a>
+          .
+        </p>
+        <button type="submit" disabled={change.isPending || !current || !password || !confirm} className="btn-primary flex-shrink-0">
+          {change.isPending ? 'Trocando…' : 'Trocar senha'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 function Field({ id, label, hint, error, children }: { id: string; label: string; hint?: string; error?: string; children: React.ReactElement }) {
-  const describedBy = [hint && !error ? `${id}-hint` : '', error ? `${id}-error` : ''].filter(Boolean).join(' ') || undefined;
+  const describedBy =
+    [children.props['aria-describedby'], hint && !error ? `${id}-hint` : '', error ? `${id}-error` : ''].filter(Boolean).join(' ') || undefined;
   return (
     <div>
       <label htmlFor={id} className="label">

@@ -21,6 +21,7 @@ import {
   CompleteProfileInput,
   FirstPasswordInput,
   UpdateProfileInput,
+  ChangePasswordInput,
   UserRole,
   maskCPF,
 } from '@autowash/shared';
@@ -566,7 +567,9 @@ export class AuthService {
     });
     if (!current) throw new UnauthorizedException('Sessão inválida.');
     const roles = current.roles.map((r) => r.role.name);
-    if (!current.mustChangePassword || current.profileIncomplete || !roles.some((role) => STAFF_ROLES.includes(role))) {
+    // Funcionário novo ou cliente com cadastro completo que recebeu senha provisória do dono:
+    // só cria a senha própria (quem ainda não tem CPF e aceite dos termos passa pelo "Complete seu cadastro")
+    if (!current.mustChangePassword || current.profileIncomplete) {
       throw new BadRequestException('Sua senha já foi criada.');
     }
     if (await verifyPassword(current.passwordHash, input.newPassword)) {
@@ -580,7 +583,7 @@ export class AuthService {
 
     return {
       success: true,
-      message: 'Senha criada. Bom trabalho!',
+      message: roles.some((role) => STAFF_ROLES.includes(role)) ? 'Senha criada. Bom trabalho!' : 'Senha criada. Use a nova senha nas próximas vezes.',
       user: {
         id: user.id,
         name: user.name,
@@ -597,6 +600,23 @@ export class AuthService {
    * Obtém os dados completos do usuário logado
    */
   /** "Meus dados": o que o cliente confere na conta. O CPF volta só mascarado (123.***.***-45). */
+  /** Quem está logado troca a própria senha, confirmando a atual */
+  async changePassword(userId: string, input: ChangePasswordInput) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { passwordHash: true, mustChangePassword: true } });
+    if (!user) throw new UnauthorizedException('Sessão inválida.');
+    if (user.mustChangePassword) throw new BadRequestException('Crie sua senha na janela de primeiro acesso.');
+    if (!(await verifyPassword(user.passwordHash, input.currentPassword))) {
+      throw new BadRequestException('A senha atual não confere. Se esqueceu, saia e use "Esqueci minha senha".');
+    }
+    if (input.currentPassword === input.newPassword) throw new BadRequestException('A nova senha precisa ser diferente da atual.');
+
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { passwordHash: await hashPassword(input.newPassword), passwordResetToken: null, passwordResetExpiresAt: null, passwordResetAttempts: 0 },
+    });
+    return { success: true, message: 'Senha trocada. Use a nova senha na próxima vez que entrar.' };
+  }
+
   async profile(userId: string) {
     const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { name: true, email: true, phone: true, cpfEncrypted: true } });
     if (!user) throw new UnauthorizedException('Usuário não encontrado.');

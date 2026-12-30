@@ -34,6 +34,8 @@ import {
   FirstPasswordInput,
   UpdateProfileSchema,
   UpdateProfileInput,
+  ChangePasswordSchema,
+  ChangePasswordInput,
 } from '@autowash/shared';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { Public } from '../../common/decorators/public.decorator';
@@ -184,6 +186,18 @@ export class AuthController {
     @Body(new ZodValidationPipe(UpdateProfileSchema)) body: UpdateProfileInput,
   ) {
     return this.authService.updateProfile(user.id, body);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('change-password')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Trocar a própria senha (pede a senha atual)' })
+  async changePassword(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body(new ZodValidationPipe(ChangePasswordSchema)) body: ChangePasswordInput,
+  ) {
+    return this.authService.changePassword(user.id, body);
   }
 
   @UseGuards(JwtAuthGuard)

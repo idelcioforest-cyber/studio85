@@ -143,3 +143,11 @@ export const UpdateProfileSchema = RegisterSchema.pick({ name: true, phone: true
 });
 
 export type UpdateProfileInput = z.infer<typeof UpdateProfileSchema>;
+
+/** Quem está logado troca a própria senha: precisa da senha atual */
+export const ChangePasswordSchema = z.object({
+  currentPassword: z.string().min(1, 'Informe a senha atual').max(72, 'Senha atual inválida'),
+  newPassword: ResetPasswordSchema.shape.newPassword,
+});
+
+export type ChangePasswordInput = z.infer<typeof ChangePasswordSchema>;

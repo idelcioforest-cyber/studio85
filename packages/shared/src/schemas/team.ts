@@ -38,3 +38,22 @@ export const FirstPasswordSchema = z.object({
 });
 
 export type FirstPasswordInput = z.infer<typeof FirstPasswordSchema>;
+
+/** Clientes do app, para o dono: busca por nome, e-mail ou celular, 30 por página */
+export const CUSTOMERS_PAGE_SIZE = 30;
+
+export const CustomerListQuerySchema = z.object({
+  q: z.string().trim().max(60, 'Busca muito longa').optional().default(''),
+  page: z.coerce.number().int().min(1).max(10_000).optional().default(1),
+});
+
+export type CustomerListQueryInput = z.infer<typeof CustomerListQuerySchema>;
+
+/** Dono corrige os dados de um cliente: nome, e-mail de entrada e celular (CPF e senha não passam por aqui) */
+export const UpdateCustomerSchema = z.object({
+  name: RegisterSchema.shape.name,
+  email: z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? null : v), RegisterSchema.shape.email.nullable()),
+  phone: optionalPhone,
+});
+
+export type UpdateCustomerInput = z.infer<typeof UpdateCustomerSchema>;

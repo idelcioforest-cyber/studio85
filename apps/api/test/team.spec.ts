@@ -133,9 +133,9 @@ describe('Equipe: acesso de funcionário', () => {
     expect(user.mustChangePassword).toBe(false);
     await expect(auth.setFirstPassword(id, { newPassword: 'Outra@2026ok' })).rejects.toThrow(BadRequestException);
 
-    // Cliente cadastrado pela equipe continua no fluxo completo (CPF), não neste atalho
+    // Cliente cadastrado no balcão (cadastro incompleto) continua no fluxo completo (CPF), não neste atalho
     const client = createdUsers[1];
-    await prisma.user.update({ where: { id: client }, data: { mustChangePassword: true } });
+    await prisma.user.update({ where: { id: client }, data: { mustChangePassword: true, profileIncomplete: true } });
     await expect(auth.setFirstPassword(client, { newPassword: 'Forte@2026ok' })).rejects.toThrow(BadRequestException);
   });
 

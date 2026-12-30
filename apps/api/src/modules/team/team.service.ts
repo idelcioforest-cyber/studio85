@@ -61,6 +61,8 @@ const ACTIVITY_RULES: { re: RegExp; kind: 'car' | 'order' | 'product' | 'none'; 
   { re: /^DELETE \/admin\/photos\//, kind: 'none', text: () => 'Apagou uma foto' },
   { re: /^POST \/admin\/appointments\/[^/]+\/notify/, kind: 'car', text: (c) => `Mandou aviso no WhatsApp sobre ${c.car}` },
   { re: /^POST \/admin\/customers\/[^/]+\/access/, kind: 'none', text: () => 'Liberou o app para um cliente' },
+  { re: /^PUT \/admin\/customers\/[^/]+/, kind: 'none', text: () => 'Corrigiu os dados de um cliente' },
+  { re: /^POST \/admin\/customers\/[^/]+\/password/, kind: 'none', text: () => 'Gerou uma senha provisória para um cliente' },
   { re: /^POST \/admin\/store\/orders\/[^/]+\/accept/, kind: 'order', text: (c) => `Aceitou o pedido ${c.order}` },
   { re: /^POST \/admin\/store\/orders\/[^/]+\/ready/, kind: 'order', text: (c) => `Separou o pedido ${c.order}` },
   { re: /^POST \/admin\/store\/orders\/[^/]+\/dispatch/, kind: 'order', text: (c) => `Despachou o pedido ${c.order}` },
@@ -92,6 +94,7 @@ const ACTIVITY_RULES: { re: RegExp; kind: 'car' | 'order' | 'product' | 'none'; 
   { re: /^PUT \/admin\/store\/settings/, kind: 'none', text: () => 'Mudou os ajustes da loja' },
   { re: /^(POST|PUT|PATCH) \/admin\/team/, kind: 'none', text: () => 'Mexeu na equipe' },
   { re: /^POST \/auth\/(first-password|complete-profile)/, kind: 'none', text: () => 'Criou a própria senha' },
+  { re: /^POST \/auth\/change-password/, kind: 'none', text: () => 'Trocou a própria senha' },
   { re: /^POST \/auth\/logout/, kind: 'none', text: () => 'Saiu do painel' },
 ];
 

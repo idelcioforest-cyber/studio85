@@ -44,6 +44,13 @@ interface Dashboard {
   kpis: Kpis;
   previous: Kpis;
   visits: { current: Visits; previous: Visits };
+  people: {
+    current: { signups: number; active: number };
+    previous: { signups: number; active: number };
+    clients: number;
+    pendingVerification: number;
+    incompleteProfile: number;
+  };
   series: { day: string; revenue: number; orders: number }[];
   byHour: { hour: number; revenue: number; orders: number }[];
   heat: number[][];
@@ -194,6 +201,36 @@ export default function AdminStoreDashboardPage() {
             </dl>
           </section>
 
+          <section aria-labelledby="cadastros-titulo" className="space-y-3">
+            <div>
+              <h2 id="cadastros-titulo" className="text-sm font-bold text-ink">
+                Cadastros
+              </h2>
+              <p className="text-xs text-ink-muted">Quem criou conta no app, quem entrou logado e quem parou no meio do cadastro.</p>
+            </div>
+            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <Kpi
+                label="Novos cadastros"
+                value={String(data.people.current.signups)}
+                now={data.people.current.signups}
+                before={data.people.previous.signups}
+                hint={people(data.people.clients, 'cliente com conta', 'clientes com conta')}
+              />
+              <Kpi
+                label="Clientes que entraram"
+                value={String(data.people.current.active)}
+                now={data.people.current.active}
+                before={data.people.previous.active}
+                hint="logados no app no período"
+              />
+              <Kpi
+                label="Cadastros pela metade"
+                value={String(data.people.pendingVerification + data.people.incompleteProfile)}
+                hint={`${data.people.pendingVerification} sem confirmar o e-mail · ${data.people.incompleteProfile} sem terminar o cadastro (até hoje)`}
+              />
+            </dl>
+          </section>
+
           <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
             <ChartCard title={period === 'today' ? 'Vendas por hora (hoje)' : 'Vendas por dia'} subtitle="Faturamento dos pedidos recebidos (sem os cancelados)">
               <ColumnChart
@@ -331,7 +368,17 @@ export default function AdminStoreDashboardPage() {
   );
 }
 
-function Kpi({ label, value, now, before, lowerIsBetter = false, hint }: { label: string; value: string; now: number; before: number; lowerIsBetter?: boolean; hint?: string }) {
+function Kpi({ label, value, now = 0, before, lowerIsBetter = false, hint }: { label: string; value: string; now?: number; before?: number; lowerIsBetter?: boolean; hint?: string }) {
+  if (before === undefined) {
+    // Número de "até hoje": sem comparação com o período anterior
+    return (
+      <div className="card p-4">
+        <dt className="text-xs font-semibold uppercase tracking-wider text-ink-muted">{label}</dt>
+        <dd className="mt-1 text-2xl font-black tabular-nums text-ink">{value}</dd>
+        {hint && <dd className="mt-1 text-xs text-ink-muted">{hint}</dd>}
+      </div>
+    );
+  }
   const change = before > 0 ? Math.round(((now - before) / before) * 100) : now > 0 ? null : 0;
   const good = change == null ? true : lowerIsBetter ? change <= 0 : change >= 0;
   const Icon = change == null || change > 0 ? ArrowUpRight : change < 0 ? ArrowDownRight : Minus;

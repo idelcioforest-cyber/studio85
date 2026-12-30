@@ -19,6 +19,7 @@ describe('Super admin: acesso e indicadores', () => {
   const tag = Date.now();
   const ids = { client: '', pending: '', staff: '' };
   const sessions = [`s${tag}a000000000`, `s${tag}b000000000`, `s${tag}c000000000`];
+  const extra: string[] = [];
   const browser = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) AppleWebKit/605.1.15 Mobile/15E148';
 
   const contextFor = (roles: string[]) =>
@@ -48,7 +49,8 @@ describe('Super admin: acesso e indicadores', () => {
 
   afterAll(async () => {
     await prisma.siteEvent.deleteMany({ where: { sessionId: { in: sessions } } });
-    await prisma.user.deleteMany({ where: { id: { in: Object.values(ids) } } });
+    await prisma.userActivityDay.deleteMany({ where: { userId: { in: extra } } });
+    await prisma.user.deleteMany({ where: { id: { in: [...Object.values(ids), ...extra] } } });
     await prisma.$disconnect();
   });
 
@@ -199,5 +201,41 @@ describe('Super admin: acesso e indicadores', () => {
     expect(after.previous).toEqual(before.previous);
     // Só contagens de visita: nada de comissão, cadastros ou e-mails
     expect(Object.keys(after.current).sort()).toEqual(['bookingDone', 'bookingOpen', 'storeAdds', 'storeOrders', 'storeViews', 'visits', 'washViews']);
+  });
+
+  it('7. Cadastros no painel do dono: conta só clientes, no período, e quem parou no meio', async () => {
+    const dashboard = new StoreDashboardService(prisma, new StoreCatalogService(prisma));
+    const roles = Object.fromEntries((await prisma.role.findMany()).map((r) => [r.name, r.id]));
+    // Um dia antigo que só este teste usa: dá para conferir o número exato mesmo com outros testes rodando juntos
+    const day = '2001-03-04';
+    const at = new Date('2001-03-04T15:00:00Z');
+    const mk = (suffix: string, roleNames: string[], status: 'ACTIVE' | 'PENDING_VERIFICATION' = 'ACTIVE') =>
+      prisma.user.create({
+        data: {
+          name: `PESSOA ${suffix} ${tag}`,
+          email: `pessoa.${suffix}.${tag}@studio85.test`,
+          passwordHash: 'x',
+          status,
+          createdAt: at,
+          roles: { create: roleNames.map((r) => ({ roleId: roles[r] })) },
+        },
+      });
+    const client = await mk('cliente', ['CLIENT']);
+    const staff = await mk('equipe', ['CLIENT', 'ATTENDANT']);
+    const half = await mk('metade', ['CLIENT'], 'PENDING_VERIFICATION');
+    extra.push(client.id, staff.id, half.id);
+    await prisma.userActivityDay.createMany({ data: [client, staff].map((u) => ({ userId: u.id, day })) });
+
+    const before = (await dashboard.summary({ period: 'today' })).people;
+    const range = { from: day, to: day, start: new Date('2001-03-04T03:00:00Z'), end: new Date('2001-03-05T03:00:00Z'), days: 1 };
+    const people = await (dashboard as unknown as { people: (r: typeof range) => Promise<{ signups: number; active: number }> }).people(range);
+    expect(people).toEqual({ signups: 2, active: 1 }); // cliente e cadastro pela metade; a equipe fica de fora
+
+    // "Até hoje": o cadastro pela metade entra na conta (outros testes podem somar, nunca diminuir)
+    const now = await prisma.user.count({ where: { id: half.id, status: 'PENDING_VERIFICATION' } });
+    expect(now).toBe(1);
+    expect(before.pendingVerification).toBeGreaterThanOrEqual(1);
+    expect(before.clients).toBeGreaterThanOrEqual(2);
+    expect(Object.keys(before).sort()).toEqual(['clients', 'current', 'incompleteProfile', 'pendingVerification', 'previous']);
   });
 });
