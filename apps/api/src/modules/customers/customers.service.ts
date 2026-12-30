@@ -112,6 +112,66 @@ export class CustomersService {
     };
   }
 
+  /**
+   * Excluir cliente. Sem pedido, agendamento nem plano: a conta é apagada por inteiro.
+   * Com histórico: a conta sai do app e os dados pessoais são apagados (nome, e-mail, celular, CPF, endereços),
+   * mas pedidos e agendamentos continuam nos relatórios com o nome que estava no pedido.
+   * Pedido ou agendamento em andamento, ou plano ativo, bloqueia a exclusão.
+   */
+  async remove(id: string) {
+    await this.findClient(id);
+    const [openOrders, openAppointments, activePlans, history] = await Promise.all([
+      this.prisma.storeOrder.count({ where: { userId: id, status: { in: ['AWAITING_PAYMENT', 'PLACED', 'ACCEPTED', 'READY', 'OUT_FOR_DELIVERY'] } } }),
+      this.prisma.appointment.count({ where: { userId: id, status: { in: ['PENDING_PAYMENT', 'CONFIRMED', 'CHECK_IN', 'IN_PROGRESS', 'READY'] } } }),
+      this.prisma.customerSubscription.count({ where: { userId: id, status: { in: ['PENDING_CARD', 'ACTIVE'] } } }),
+      this.prisma.user.findUniqueOrThrow({
+        where: { id },
+        select: { _count: { select: { appointments: true, orders: true, storeOrders: true, subscriptions: true, couponRedemptions: true } } },
+      }),
+    ]);
+    if (openOrders || openAppointments) {
+      throw new BadRequestException('Este cliente tem pedido ou agendamento em andamento. Conclua ou cancele antes de excluir.');
+    }
+    if (activePlans) throw new BadRequestException('Este cliente tem plano de lavagem ativo. Cancele o plano antes de excluir.');
+
+    if (Object.values(history._count).every((n) => n === 0)) {
+      // Endereços, carros, papéis e aceites saem junto (cascata); a trilha de auditoria fica, sem o vínculo
+      await this.prisma.user.delete({ where: { id } });
+      return { success: true, message: 'Cliente excluído.' };
+    }
+
+    const lockedHash = await hashPassword(generateTemporaryPassword(32));
+    await this.prisma.$transaction(async (tx) => {
+      // O agendamento guarda uma cópia do endereço de busca: apagar o endereço não muda o histórico
+      await tx.address.deleteMany({ where: { userId: id } });
+      await tx.vehicle.deleteMany({ where: { userId: id, appointments: { none: {} }, workOrders: { none: {} }, subscriptions: { none: {} } } });
+      // Sem papel de cliente, a conta some das listas e dos números de clientes
+      await tx.userRole.deleteMany({ where: { userId: id } });
+      await tx.user.update({
+        where: { id },
+        data: {
+          name: 'CLIENTE EXCLUÍDO',
+          email: null,
+          phone: null,
+          cpfEncrypted: null,
+          cpfLookupHash: null,
+          birthDate: null,
+          passwordHash: lockedHash,
+          status: 'INACTIVE',
+          mustChangePassword: false,
+          profileIncomplete: false,
+          emailVerifiedAt: null,
+          emailVerificationCode: null,
+          emailVerificationSentAt: null,
+          passwordResetToken: null,
+          passwordResetExpiresAt: null,
+          passwordResetAttempts: 0,
+        },
+      });
+    });
+    return { success: true, message: 'Cliente excluído. Os dados pessoais foram apagados; os pedidos e agendamentos continuam nos relatórios.' };
+  }
+
   private async findClient(id: string) {
     const user = await this.prisma.user.findFirst({ where: { AND: [{ id }, CLIENTS] }, select: SELECT });
     if (!user) throw new NotFoundException('Cliente não encontrado.');

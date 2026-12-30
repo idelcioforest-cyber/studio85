@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, KeyRound, Pencil, Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight, KeyRound, Pencil, Search, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { formatDateShort, formatPhone } from '../lib/format';
 import { Modal } from '../components/Modal';
@@ -44,6 +44,7 @@ export default function AdminCustomersPage() {
   const [page, setPage] = useState(1);
   const [editing, setEditing] = useState<Customer | null>(null);
   const [credentials, setCredentials] = useState<Credentials | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -67,6 +68,15 @@ export default function AdminCustomersPage() {
     },
   });
 
+  const remove = useMutation({
+    mutationFn: (c: Customer) => api<{ message: string }>(`/admin/customers/${c.id}`, { method: 'DELETE' }),
+    onSuccess: (res) => {
+      setNotice(res.message);
+      queryClient.invalidateQueries({ queryKey: ['admin', 'customers'] });
+    },
+  });
+  const actionError = resetPassword.error ?? remove.error;
+
   const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
 
   return (
@@ -75,7 +85,7 @@ export default function AdminCustomersPage() {
         <p className="eyebrow">Painel</p>
         <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">Clientes</h1>
         <p className="mt-1 max-w-xl text-sm text-ink-muted">
-          Quem tem conta no app. Corrija os dados ou gere uma senha provisória quando o cliente esquecer a dele.
+          Quem tem conta no app (a mesma conta serve para a conveniência e para a estética). Corrija os dados, gere uma senha provisória quando o cliente esquecer a dele ou exclua a conta.
         </p>
       </header>
 
@@ -100,9 +110,14 @@ export default function AdminCustomersPage() {
           Não foi possível carregar os clientes.
         </p>
       )}
-      {resetPassword.error && (
+      {notice && (
+        <p className="rounded-xl border border-success/30 bg-success/10 p-3 text-sm text-success" role="status">
+          {notice}
+        </p>
+      )}
+      {actionError && (
         <p className="rounded-xl border border-danger/30 bg-danger/10 p-3 text-sm text-danger" role="alert">
-          {resetPassword.error.message}
+          {actionError.message}
         </p>
       )}
       {isLoading && <p className="py-10 text-center text-sm text-ink-muted">Carregando clientes…</p>}
@@ -139,6 +154,8 @@ export default function AdminCustomersPage() {
                         disabled={resetPassword.isPending && resetPassword.variables?.id === c.id}
                         onClick={() => {
                           resetPassword.reset();
+                          remove.reset();
+                          setNotice(null);
                           if (window.confirm(`Gerar uma senha provisória para ${firstName(c.name)}? A senha atual para de funcionar e, ao entrar, o cliente cria uma nova.`)) {
                             resetPassword.mutate(c);
                           }
@@ -150,6 +167,27 @@ export default function AdminCustomersPage() {
                         Nova senha
                       </button>
                     )}
+                    <button
+                      type="button"
+                      disabled={remove.isPending && remove.variables?.id === c.id}
+                      onClick={() => {
+                        resetPassword.reset();
+                        remove.reset();
+                        setNotice(null);
+                        if (
+                          window.confirm(
+                            `Excluir ${firstName(c.name)}? A conta sai do app e os dados pessoais são apagados. Se já comprou ou agendou, os pedidos e agendamentos continuam nos relatórios. Não dá para desfazer.`,
+                          )
+                        ) {
+                          remove.mutate(c);
+                        }
+                      }}
+                      className="btn-danger px-3 py-1.5 text-xs sm:ml-auto"
+                      aria-label={`Excluir ${firstName(c.name)}`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Excluir
+                    </button>
                   </div>
                 </li>
               ))}

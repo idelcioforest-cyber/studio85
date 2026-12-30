@@ -1,11 +1,11 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CustomerListQueryInput, CustomerListQuerySchema, UpdateCustomerInput, UpdateCustomerSchema, UserRole } from '@autowash/shared';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { CustomersService } from './customers.service';
 
-/** Clientes do app: só o dono e o gerente veem, corrigem os dados e geram senha provisória */
+/** Clientes do app: só o dono e o gerente veem, corrigem os dados, geram senha provisória e excluem */
 @ApiTags('Clientes')
 @ApiBearerAuth()
 @Roles(UserRole.ADMIN, UserRole.MANAGER)
@@ -23,6 +23,12 @@ export class CustomersController {
   @ApiOperation({ summary: 'Corrigir nome, e-mail de entrada e celular do cliente' })
   update(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodValidationPipe(UpdateCustomerSchema)) body: UpdateCustomerInput) {
     return this.customers.update(id, body);
+  }
+
+  @Delete(':id')
+  @ApiOperation({ summary: 'Excluir cliente (sem histórico: apaga; com histórico: apaga os dados pessoais e mantém pedidos e agendamentos)' })
+  remove(@Param('id', ParseUUIDPipe) id: string) {
+    return this.customers.remove(id);
   }
 
   @Post(':id/password')

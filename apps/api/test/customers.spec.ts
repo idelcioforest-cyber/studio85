@@ -23,6 +23,7 @@ describe('Clientes: o dono ajuda com a conta e o cliente troca a senha', () => {
   let customers: CustomersService;
   const tag = Date.now();
   const ids: string[] = [];
+  const orderIds: string[] = [];
   const NAME = `CLIENTE SUPORTE ${tag}`;
 
   const mk = async (suffix: string, roleNames: string[], data: Record<string, unknown> = {}) => {
@@ -53,6 +54,9 @@ describe('Clientes: o dono ajuda com a conta e o cliente troca a senha', () => {
   });
 
   afterAll(async () => {
+    await prisma.storeOrder.deleteMany({ where: { id: { in: orderIds } } });
+    await prisma.vehicle.deleteMany({ where: { userId: { in: ids } } });
+    await prisma.userRole.deleteMany({ where: { userId: { in: ids } } });
     await prisma.user.deleteMany({ where: { id: { in: ids } } });
     await prisma.$disconnect();
   });
@@ -167,5 +171,67 @@ describe('Clientes: o dono ajuda com a conta e o cliente troca a senha', () => {
     const interceptor = new AuditLogInterceptor(prisma) as unknown as { sanitizeBody: (b: unknown, m?: boolean) => Record<string, unknown> };
     expect(interceptor.sanitizeBody({ currentPassword: 'Antiga@123', newPassword: 'Nova@2026x' }, true)).toEqual({ currentPassword: '[MASKED]', newPassword: '[MASKED]' });
     expect(interceptor.sanitizeBody({ email: 'a@b.com', temporaryPassword: 'ABC123' })).toEqual({ email: 'a@b.com', temporaryPassword: '[MASKED]' });
+  });
+
+  it('8. Excluir cliente: sem histórico apaga tudo; com histórico apaga os dados pessoais e mantém os pedidos', async () => {
+    const code = () => `T${tag}${Math.floor(Math.random() * 1e6)}`.slice(-18);
+    const extras = async (userId: string) => {
+      await prisma.address.create({ data: { userId, street: 'RUA TESTE', number: '1', neighborhood: 'CENTRO', city: 'PORTO ALEGRE', state: 'RS', postalCode: '91740460' } });
+      await prisma.vehicle.create({ data: { userId, internalCode: code(), make: 'FIAT', model: 'UNO' } });
+    };
+    const order = async (userId: string, status: 'DELIVERED' | 'PLACED') => {
+      const o = await prisma.storeOrder.create({
+        data: {
+          code: code(),
+          userId,
+          status,
+          fulfillment: 'PICKUP',
+          paymentMethod: 'CASH',
+          customerName: 'NOME NO PEDIDO',
+          subtotalCents: 1000,
+          totalCents: 1000,
+          deliveryCode: '1234',
+          etaMinMinutes: 10,
+          etaMaxMinutes: 20,
+          // Dia antigo: não mexe nos números "de hoje" que outros testes conferem ao mesmo tempo
+          createdAt: new Date('2001-05-06T15:00:00Z'),
+          placedAt: new Date('2001-05-06T15:00:00Z'),
+        },
+      });
+      orderIds.push(o.id);
+      return o;
+    };
+
+    // Sem histórico: a conta some de vez, com endereço e carro
+    const fresh = await mk('exclui-novo', ['CLIENT']);
+    await extras(fresh.id);
+    expect((await customers.remove(fresh.id)).message).toBe('Cliente excluído.');
+    expect(await prisma.user.findUnique({ where: { id: fresh.id } })).toBeNull();
+    expect(await prisma.address.count({ where: { userId: fresh.id } })).toBe(0);
+    expect(await prisma.vehicle.count({ where: { userId: fresh.id } })).toBe(0);
+
+    // Pedido em andamento bloqueia
+    const busy = await mk('exclui-ocupado', ['CLIENT']);
+    await order(busy.id, 'PLACED');
+    await expect(customers.remove(busy.id)).rejects.toThrow(/em andamento/);
+
+    // Com histórico: dados pessoais apagados, não entra mais, some da lista; o pedido continua com o nome do pedido
+    const old = await mk('exclui-antigo', ['CLIENT'], { cpfEncrypted: 'x', cpfLookupHash: `h${tag}`, birthDate: '1990-01-01' });
+    await extras(old.id);
+    const kept = await order(old.id, 'DELIVERED');
+    await customers.remove(old.id);
+    const after = await prisma.user.findUniqueOrThrow({ where: { id: old.id }, include: { roles: true } });
+    expect(after).toMatchObject({ name: 'CLIENTE EXCLUÍDO', email: null, phone: null, cpfEncrypted: null, cpfLookupHash: null, birthDate: null, status: 'INACTIVE' });
+    expect(after.roles).toHaveLength(0);
+    expect(await verifyPassword(after.passwordHash, 'Antiga@123')).toBe(false);
+    expect(await prisma.address.count({ where: { userId: old.id } })).toBe(0);
+    expect(await prisma.storeOrder.findUniqueOrThrow({ where: { id: kept.id } })).toMatchObject({ userId: old.id, customerName: 'NOME NO PEDIDO' });
+    expect((await customers.list({ q: `suporte.exclui-antigo.${tag}`, page: 1 })).total).toBe(0);
+    await expect(customers.remove(old.id)).rejects.toThrow(NotFoundException);
+
+    // Conta da equipe nunca é excluída por aqui
+    const staff = await mk('exclui-equipe', ['CLIENT', 'ADMIN']);
+    await expect(customers.remove(staff.id)).rejects.toThrow(NotFoundException);
+    expect(await prisma.user.findUnique({ where: { id: staff.id } })).not.toBeNull();
   });
 });

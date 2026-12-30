@@ -62,6 +62,7 @@ const ACTIVITY_RULES: { re: RegExp; kind: 'car' | 'order' | 'product' | 'none'; 
   { re: /^POST \/admin\/appointments\/[^/]+\/notify/, kind: 'car', text: (c) => `Mandou aviso no WhatsApp sobre ${c.car}` },
   { re: /^POST \/admin\/customers\/[^/]+\/access/, kind: 'none', text: () => 'Liberou o app para um cliente' },
   { re: /^PUT \/admin\/customers\/[^/]+/, kind: 'none', text: () => 'Corrigiu os dados de um cliente' },
+  { re: /^DELETE \/admin\/customers\/[^/]+/, kind: 'none', text: () => 'Excluiu um cliente' },
   { re: /^POST \/admin\/customers\/[^/]+\/password/, kind: 'none', text: () => 'Gerou uma senha provisória para um cliente' },
   { re: /^POST \/admin\/store\/orders\/[^/]+\/accept/, kind: 'order', text: (c) => `Aceitou o pedido ${c.order}` },
   { re: /^POST \/admin\/store\/orders\/[^/]+\/ready/, kind: 'order', text: (c) => `Separou o pedido ${c.order}` },
